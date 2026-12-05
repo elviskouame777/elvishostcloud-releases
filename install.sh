@@ -1,18 +1,38 @@
 #!/bin/bash
-# ElvisHostCloud — installation en une commande (source principale : GitHub, secours : maj.evostudio.fr)
-#   Serveur Linux : curl -fsSL https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main/install.sh | sudo bash
-#   Mac           : même commande, sans sudo (installateur .pkg fourni par le serveur maj.evostudio.fr)
+# ElvisHostCloud — installation en une commande sur Mac (et sur un serveur Linux : voir install-linux.sh) :
+#   curl -fsSL https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main/install.sh | bash   (secours : https://maj.evostudio.fr/cloudhost/install.sh)
+# Télécharge le dernier installateur, vérifie son empreinte, l'installe, puis ouvre l'application.
 set -euo pipefail
+BASE="https://maj.evostudio.fr/cloudhost"   # installateur Mac (.pkg) et secours
 GH_RAW="https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main"
-SECOURS="https://maj.evostudio.fr/cloudhost"
-T=$(mktemp); trap 'rm -f "$T"' EXIT
-fetch() { curl -fsSL --connect-timeout 15 "$GH_RAW/$1" -o "$T" && [ -s "$T" ] || { echo "GitHub injoignable : serveur de secours."; curl -fsSL --connect-timeout 15 "$SECOURS/$1" -o "$T"; }; }
-case "$(uname -s)" in
-  Linux)
-    fetch install-linux.sh
-    if [ "$(id -u)" = 0 ]; then bash "$T" "$@"; else sudo bash "$T" "$@"; fi ;;
-  Darwin)
-    curl -fsSL --connect-timeout 15 "$SECOURS/install.sh" -o "$T"; bash "$T" "$@" ;;
-  *)
-    echo "Sous Windows, dans PowerShell : irm $SECOURS/install.ps1 | iex"; exit 1 ;;
-esac
+# Serveur Linux (VPS) : édition Serveur, installée par install-linux.sh (GitHub d'abord, maj.evostudio.fr en secours)
+if [ "$(uname -s)" = "Linux" ]; then
+  T=$(mktemp); trap 'rm -f "$T"' EXIT
+  { curl -fsSL --connect-timeout 15 "$GH_RAW/install-linux.sh" -o "$T" && [ -s "$T" ]; } || { echo "GitHub injoignable : serveur de secours."; curl -fsSL --connect-timeout 15 "$BASE/install-linux.sh" -o "$T"; }
+  if [ "$(id -u)" = 0 ]; then bash "$T" "$@"; else sudo bash "$T" "$@"; fi
+  exit $?
+fi
+if [ "$(uname -s)" != "Darwin" ]; then echo "Ce script est pour Mac et Linux. Sous Windows, dans PowerShell : irm $BASE/install.ps1 | iex"; exit 1; fi
+B=$(printf '\033[1m'); G=$(printf '\033[32m'); R=$(printf '\033[31m'); N=$(printf '\033[0m')
+echo; echo "${B}ElvisHostCloud${N} — Chez vous, à l'abri"; echo
+YML=$(curl -fsSL "$BASE/latest-mac.yml") || { echo "${R}Serveur de mise à jour injoignable.${N}"; exit 1; }
+V=$(printf '%s\n' "$YML" | awk '/^version:/{print $2; exit}')
+PKG=$(printf '%s\n' "$YML" | awk '/^pkgUrl:/{print $2; exit}')
+SHA=$(printf '%s\n' "$YML" | awk '/^pkgSha512:/{print $2; exit}')
+[ -n "$PKG" ] && [ -n "$SHA" ] || { echo "${R}Installateur introuvable sur le serveur.${N}"; exit 1; }
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+echo "→ Téléchargement de la version $V…"
+curl -fL --progress-bar "$BASE/$PKG" -o "$TMP/ElvisHostCloud.pkg"
+echo "→ Vérification du fichier…"
+GOT=$(openssl dgst -sha512 -binary "$TMP/ElvisHostCloud.pkg" | base64 | tr -d '\n')
+[ "$GOT" = "$SHA" ] || { echo "${R}Fichier abîmé (empreinte différente) : relancez la commande.${N}"; exit 1; }
+echo "→ Installation (le mot de passe de votre Mac est demandé)…"
+osascript -e 'tell application "CloudHost Pro" to quit' >/dev/null 2>&1 || true
+osascript -e 'tell application "ElvisHostCloud" to quit' >/dev/null 2>&1 || true
+sudo /usr/sbin/installer -pkg "$TMP/ElvisHostCloud.pkg" -target / >/dev/null
+APP="/Applications/ElvisHostCloud.app"; [ -d "$APP" ] || APP="/Applications/CloudHost Pro.app"
+open "$APP" || true
+echo
+echo "${G}✓ ElvisHostCloud $V est installé.${N}"
+command -v elvis >/dev/null 2>&1 && echo "  La commande ${B}elvis${N} est disponible : tapez « elvis » pour la liste des commandes."
+echo
