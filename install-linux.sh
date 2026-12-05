@@ -6,6 +6,7 @@
 # « elvishost » (données dans /var/lib/elvishost), le service systemd « elvishostcloud » et la commande « elvishost ».
 # Relancer le script met simplement à jour (les données sont gardées).
 set -euo pipefail
+# Source principale : GitHub Releases ; secours : maj.evostudio.fr (ELVIS_BASE impose un autre serveur)
 GH_RAW="https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main"
 GH_DL="https://github.com/elviskouame777/elvishostcloud-releases/releases/latest/download"
 SECOURS="https://maj.evostudio.fr/cloudhost"
@@ -36,6 +37,16 @@ pkg() { for p in "$@"; do if apt-cache show "$p" >/dev/null 2>&1; then echo "$p"
 LIBS="$(pkg libasound2t64 libasound2) $(pkg libatk1.0-0t64 libatk1.0-0) $(pkg libatk-bridge2.0-0t64 libatk-bridge2.0-0) $(pkg libgtk-3-0t64 libgtk-3-0) $(pkg libcups2t64 libcups2)"
 apt-get install -y -qq curl ca-certificates gnupg unzip zip tar ufw jq openssl \
   libnss3 libgbm1 libxss1 libxshmfence1 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libpango-1.0-0 libsecret-1-0 $LIBS >/dev/null
+
+step "Outils des sites (Git, Redis, PostgreSQL, MySQL, bac à sable PHP)…"
+# Redis et PostgreSQL du système : ElvisHostCloud lance ses propres instances (127.0.0.1, ses données) ; services par défaut coupés
+EXTRA="git python3 bubblewrap xz-utils redis-server postgresql $(pkg libaio1t64 libaio1) libnuma1"
+[ "$ARCH" = arm64 ] && EXTRA="$EXTRA $(pkg mysql-server-core-8.0) $(pkg mysql-client-8.0)"   # MySQL officiel x86_64 seulement : arm64 = paquets
+apt-get install -y -qq $EXTRA >/dev/null
+for s in redis-server postgresql mysql; do systemctl disable --now "$s" >/dev/null 2>&1 || true; done
+command -v pg_lsclusters >/dev/null && pg_lsclusters -h 2>/dev/null | awk '$2=="main"{print $1}' | while read -r v; do pg_dropcluster --stop "$v" main >/dev/null 2>&1 || true; done
+# MySQL officiel : cherche libaio.so.1, renommée libaio.so.1t64 sur Ubuntu 24.04
+for d in /usr/lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu; do [ -e "$d/libaio.so.1t64" ] && [ ! -e "$d/libaio.so.1" ] && ln -s libaio.so.1t64 "$d/libaio.so.1"; done
 
 if ! command -v docker >/dev/null; then
   step "Docker Engine (script officiel get.docker.com)…"
@@ -77,13 +88,13 @@ usermod -aG docker "$USER_NAME"
 mkdir -p "$DATA"; chown -R "$USER_NAME:$USER_NAME" "$HOME_DIR"; chmod 750 "$HOME_DIR"
 
 step "Téléchargement d'ElvisHostCloud…"
-META=$(curl -fsSL --connect-timeout 15 "$BASE/latest-linux.json") || { echo "${Y}GitHub injoignable : serveur de secours.${N}"; BASE="$SECOURS"; META=$(curl -fsSL --connect-timeout 15 "$BASE/latest-linux.json"); } || die "Serveurs de mise à jour injoignables (GitHub et secours)."
+META=$(curl -fsSL --connect-timeout 15 "$BASE/latest-linux.json") || { [ "$BASE" != "$SECOURS" ] && echo "${Y}Serveur principal injoignable : serveur de secours.${N}" && BASE="$SECOURS" && META=$(curl -fsSL --connect-timeout 15 "$BASE/latest-linux.json"); } || die "Serveurs de mise à jour injoignables."
 V=$(printf '%s' "$META" | jq -r .version)
 URL=$(printf '%s' "$META" | jq -r ".files.\"$ARCH\".url // empty")
 SHA=$(printf '%s' "$META" | jq -r ".files.\"$ARCH\".sha256 // empty")
 [ -n "$URL" ] && [ -n "$SHA" ] || die "Pas de version pour ce processeur ($ARCH)."
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
-curl -fL --progress-bar "$BASE/$URL" -o "$TMP/app.tar.gz" || { [ "$BASE" != "$SECOURS" ] && echo "${Y}Téléchargement GitHub impossible : serveur de secours.${N}" && curl -fL --progress-bar "$SECOURS/$URL" -o "$TMP/app.tar.gz"; } || die "Téléchargement impossible."
+curl -fL --progress-bar "$BASE/$URL" -o "$TMP/app.tar.gz" || { [ "$BASE" != "$SECOURS" ] && echo "${Y}Téléchargement impossible : serveur de secours.${N}" && curl -fL --progress-bar "$SECOURS/$URL" -o "$TMP/app.tar.gz"; } || die "Téléchargement impossible."
 echo "$SHA  $TMP/app.tar.gz" | sha256sum -c --quiet - || die "Fichier abîmé (empreinte différente) : relancez la commande."
 mkdir -p "$TMP/x"; tar -xzf "$TMP/app.tar.gz" -C "$TMP/x"
 SRC=$(dirname "$(find "$TMP/x" -maxdepth 2 -type f -name elvishostcloud | head -1)")
@@ -124,6 +135,24 @@ ProtectSystem=full
 WantedBy=multi-user.target
 EOF
 
+# Mises à jour demandées depuis le panneau : le service dépose « maj-demandee », systemd lance la mise à jour en administrateur
+cat > /etc/systemd/system/elvishost-update.path <<EOF
+[Unit]
+Description=ElvisHostCloud : mise à jour demandée par le panneau
+[Path]
+PathExists=$DATA/maj-demandee
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/elvishost-update.service <<EOF
+[Unit]
+Description=ElvisHostCloud : installation de la mise à jour
+[Service]
+Type=oneshot
+ExecStartPre=/bin/rm -f $DATA/maj-demandee
+ExecStart=/usr/local/bin/elvishost update
+EOF
+
 cat > /usr/local/bin/elvishost <<'EOF'
 #!/bin/bash
 # Commande d'administration d'ElvisHostCloud sur ce serveur (à lancer avec sudo)
@@ -136,12 +165,12 @@ case "${1:-aide}" in
   status)  systemctl --no-pager status "$SVC" caddy docker | grep -E '●|Active:' ;;
   logs)    journalctl -u "$SVC" -n "${2:-100}" --no-pager -f ;;
   restart) need_root restart; systemctl restart "$SVC"; echo "ElvisHostCloud redémarré." ;;
-  update)  need_root update; T=$(mktemp); curl -fsSL --connect-timeout 15 "$GH_RAW/install.sh" -o "$T" || curl -fsSL --connect-timeout 15 "$SECOURS/install.sh" -o "$T"; bash "$T"; rm -f "$T" ;;
+  update)  need_root update; T=$(mktemp); trap 'rm -f "$T"' EXIT; if [ -n "${ELVIS_BASE:-}" ]; then curl -fsSL "$ELVIS_BASE/install.sh" -o "$T"; else curl -fsSL --connect-timeout 15 "$GH_RAW/install.sh" -o "$T" || curl -fsSL --connect-timeout 15 "$SECOURS/install.sh" -o "$T"; fi; bash "$T" ;;
   version) cat /opt/elvishostcloud/resources/app-version 2>/dev/null || echo inconnue ;;
   uninstall)
     need_root uninstall
     read -r -p "Désinstaller ElvisHostCloud ? Les données de $DATA sont gardées. [o/N] " a; [ "$a" = o ] || exit 0
-    systemctl disable --now "$SVC" 2>/dev/null || true; rm -f "/etc/systemd/system/$SVC.service" /usr/local/bin/elvishost; rm -rf /opt/elvishostcloud; systemctl daemon-reload
+    systemctl disable --now "$SVC" elvishost-update.path 2>/dev/null || true; rm -f "/etc/systemd/system/$SVC.service" /etc/systemd/system/elvishost-update.* /usr/local/bin/elvishost; rm -rf /opt/elvishostcloud; systemctl daemon-reload
     echo "Désinstallé. Données gardées dans $DATA (supprimez /var/lib/elvishost pour tout effacer). Docker et Caddy restent installés." ;;
   *) echo "elvishost code | status | logs [n] | restart | update | version | uninstall" ;;
 esac
@@ -157,7 +186,8 @@ ufw allow 443/udp >/dev/null   # HTTP/3
 if ! ufw status | grep -q "Status: active"; then ufw --force enable >/dev/null; fi
 
 systemctl daemon-reload
-systemctl enable "$SVC" >/dev/null 2>&1
+systemctl enable "$SVC" elvishost-update.path >/dev/null 2>&1
+systemctl restart elvishost-update.path >/dev/null 2>&1 || true
 systemctl restart "$SVC"
 echo "$V" > "$APP/resources/app-version"
 
