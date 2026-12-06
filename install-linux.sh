@@ -35,8 +35,17 @@ apt-get update -qq
 # Bibliothèques d'Electron (noms « t64 » sur Ubuntu 24.04), outils d'archives, pare-feu
 pkg() { for p in "$@"; do if apt-cache show "$p" >/dev/null 2>&1; then echo "$p"; return; fi; done; }
 LIBS="$(pkg libasound2t64 libasound2) $(pkg libatk1.0-0t64 libatk1.0-0) $(pkg libatk-bridge2.0-0t64 libatk-bridge2.0-0) $(pkg libgtk-3-0t64 libgtk-3-0) $(pkg libcups2t64 libcups2)"
-apt-get install -y -qq curl ca-certificates gnupg unzip zip tar ufw jq openssl \
+apt-get install -y -qq curl ca-certificates gnupg unzip zip tar ufw jq openssl fail2ban python3-systemd unattended-upgrades \
   libnss3 libgbm1 libxss1 libxshmfence1 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libpango-1.0-0 libsecret-1-0 $LIBS >/dev/null
+
+# Mémoire d'appoint (swap) sur les petits serveurs : la construction des images Docker (X3, MySQL) peut manquer de mémoire
+RAM_MB=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo); SWAP_MB=$(awk '/^SwapTotal:/{print int($2/1024)}' /proc/meminfo)
+if [ "$RAM_MB" -le 4096 ] && [ "$SWAP_MB" -eq 0 ] && [ ! -e /swapfile ] && [ "$(df -Pm / | awk 'NR==2{print $4}')" -gt 6144 ]; then
+  step "Mémoire d'appoint de 2 Go (serveur de ${RAM_MB} Mo)…"
+  if fallocate -l 2G /swapfile 2>/dev/null && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile; then
+    grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  else rm -f /swapfile; echo "  (mémoire d'appoint impossible ici, on continue sans)"; fi
+fi
 
 step "Outils des sites (Git, Redis, PostgreSQL, MySQL, bac à sable PHP)…"
 # Redis et PostgreSQL du système : ElvisHostCloud lance ses propres instances (127.0.0.1, ses données) ; services par défaut coupés
@@ -153,6 +162,335 @@ ExecStartPre=/bin/rm -f $DATA/maj-demandee
 ExecStart=/usr/local/bin/elvishost update
 EOF
 
+# Ports de la messagerie X3 : ouverts dans le pare-feu seulement quand X3 est installée. Le panneau (sans droits) dépose
+# « ports-demande » (open ou close), systemd lance « elvishost mail-ports » en administrateur.
+cat > /etc/systemd/system/elvishost-ports.path <<EOF
+[Unit]
+Description=ElvisHostCloud : ports de messagerie demandés par le panneau
+[Path]
+PathExists=$DATA/ports-demande
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/elvishost-ports.service <<EOF
+[Unit]
+Description=ElvisHostCloud : ouverture ou fermeture des ports de messagerie
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/elvishost mail-ports
+EOF
+
+# Agent système : le panneau (sans droits) dépose « sys-demande », systemd lance l'agent en administrateur.
+# Liste fermée de commandes (état, pare-feu, mises à jour, redémarrage, fail2ban, swap) ; réponses dans /var/lib/elvishost-sys.
+install -d -m 755 -o root -g root /usr/local/lib/elvishost /var/lib/elvishost-sys
+cat > /usr/local/lib/elvishost/sysagent.py <<'PYEOF'
+#!/usr/bin/env python3
+# Agent système d'ElvisHostCloud (édition Serveur Linux), lancé en administrateur par systemd (elvishost-sys.path)
+# quand le panneau, qui tourne sous le compte sans droits « elvishost », dépose une demande dans son dossier de données.
+# Seules les commandes ci-dessous existent, chaque argument est vérifié. Les réponses sont écrites dans un dossier
+# appartenant à root (le compte du panneau peut les lire, pas les remplacer ni y poser de lien symbolique).
+import ipaddress, json, os, re, shutil, subprocess, sys, time
+
+DATA = '/var/lib/elvishost/data'
+OUT = '/var/lib/elvishost-sys'   # hors du dossier du compte elvishost (qui pourrait renommer un sous-dossier)
+REQ = os.path.join(DATA, 'sys-demande')
+PROTECTED = {'80/tcp', '443/tcp', '443/udp'}   # le panneau et les sites : jamais fermés depuis le panneau
+
+
+def run(cmd, t=60):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=t, env={**os.environ, 'LC_ALL': 'C', 'DEBIAN_FRONTEND': 'noninteractive'})
+        return p.returncode, (p.stdout or '') + (p.stderr or '')
+    except Exception as e:
+        return 127, str(e)
+
+
+def write(name, text):
+    """Écriture sûre dans OUT : fichier neuf (O_EXCL, sans suivre de lien) puis renommage."""
+    os.makedirs(OUT, mode=0o755, exist_ok=True)
+    tmp = os.path.join(OUT, f'.{name}.{os.getpid()}')
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, 'w') as f:
+        f.write(text)
+    os.replace(tmp, os.path.join(OUT, name))
+
+
+def read(path, n=200000):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd) as f:
+            return f.read(n)
+    except OSError:
+        return ''
+
+
+def has(cmd):
+    return shutil.which(cmd) is not None
+
+
+def ssh_ports():
+    rc, o = run(['sshd', '-T'])
+    return sorted(set(re.findall(r'^port (\d+)$', o, re.M))) or ['22']
+
+
+# ---------- état ----------
+def st_ssh():
+    rc, o = run(['sshd', '-T'])
+    if rc != 0:
+        return {'ok': False}
+    cfg = {}
+    for line in o.splitlines():
+        k, _, v = line.partition(' ')
+        cfg.setdefault(k, v)
+    return {'ok': True, 'ports': ssh_ports(), 'password': cfg.get('passwordauthentication', ''), 'root': cfg.get('permitrootlogin', ''),
+            'keys': cfg.get('pubkeyauthentication', '')}
+
+
+def st_ufw():
+    if not has('ufw'):
+        return {'installed': False}
+    rc, o = run(['ufw', 'status', 'numbered'])
+    rules = []
+    for m in re.finditer(r'^\[\s*(\d+)\]\s+(\S+(?: \(v6\))?)\s+(ALLOW|DENY|REJECT|LIMIT)(?: IN| OUT)?\s+(.+?)\s*$', o, re.M):
+        to, v6 = m.group(2).replace(' (v6)', ''), '(v6)' in m.group(2) or '(v6)' in m.group(4)
+        rules.append({'n': int(m.group(1)), 'to': to, 'action': m.group(3), 'from': m.group(4).replace(' (v6)', ''), 'v6': v6})
+    return {'installed': True, 'active': 'Status: active' in o, 'rules': rules, 'ssh': ssh_ports()}
+
+
+def st_listen():
+    rc, o = run(['ss', '-H', '-ltnup'])
+    out, seen = [], set()
+    for line in o.splitlines():
+        c = line.split()
+        if len(c) < 5:
+            continue
+        proto, local = c[0], c[4]
+        host, _, port = local.rpartition(':')
+        if host.strip('[]') in ('127.0.0.1', '::1', '127.0.0.53', '127.0.0.54') or host.startswith('127.'):
+            continue
+        prog = (re.search(r'"([^"]+)"', line) or [None, ''])[1]
+        k = (port, proto)
+        if port.isdigit() and k not in seen:
+            seen.add(k)
+            out.append({'port': int(port), 'proto': proto, 'prog': prog})
+    return sorted(out, key=lambda x: (x['port'], x['proto']))
+
+
+def st_f2b():
+    if not has('fail2ban-client'):
+        return {'installed': False}
+    rc, o = run(['fail2ban-client', 'status'], 20)
+    if rc != 0:
+        return {'installed': True, 'running': False}
+    jails = [j.strip() for j in (re.search(r'Jail list:\s*(.*)', o) or [None, ''])[1].split(',') if j.strip()]
+    out = []
+    for j in jails:
+        rc, s = run(['fail2ban-client', 'status', j], 20)
+        g = lambda k: (re.search(k + r':\s*(.*)', s) or [None, ''])[1].strip()
+        out.append({'name': j, 'banned': int(g('Currently banned') or 0), 'total': int(g('Total banned') or 0),
+                    'failed': int(g('Currently failed') or 0), 'ips': g('Banned IP list').split()})
+    return {'installed': True, 'running': True, 'jails': out}
+
+
+def st_updates():
+    rc, o = run(['apt-get', '-s', '-o', 'Debug::NoLocking=1', '--with-new-pkgs', 'upgrade'], 120)
+    inst = [l for l in o.splitlines() if l.startswith('Inst ')]
+    sec = [l for l in inst if '-security' in l]
+    auto_conf = read('/etc/apt/apt.conf.d/20auto-upgrades')
+    rc2, _ = run(['dpkg', '-s', 'unattended-upgrades'])
+    auto = rc2 == 0 and re.search(r'Unattended-Upgrade\s+"1"', auto_conf) is not None
+    job = {'state': read(os.path.join(OUT, 'apt-etat')).strip() or 'idle', 'log': read(os.path.join(OUT, 'apt.log'))[-4000:]}
+    return {'pending': len(inst), 'security': len(sec), 'names': [l.split()[1] for l in inst][:60], 'auto': auto,
+            'reboot': os.path.exists('/var/run/reboot-required'),
+            'rebootPkgs': read('/var/run/reboot-required.pkgs').split()[:20], 'job': job}
+
+
+def st_swap():
+    mem = {k: int(v.split()[0]) for k, v in (l.split(':', 1) for l in read('/proc/meminfo').splitlines() if ':' in l)}
+    return {'ramMb': mem.get('MemTotal', 0) // 1024, 'swapMb': mem.get('SwapTotal', 0) // 1024}
+
+
+def status(_):
+    st = os.statvfs('/')
+    return {'ssh': st_ssh(), 'ufw': st_ufw(), 'listen': st_listen(), 'f2b': st_f2b(), 'updates': st_updates(), 'swap': st_swap(),
+            'disk': {'total': st.f_blocks * st.f_frsize, 'free': st.f_bavail * st.f_frsize}, 'at': int(time.time())}
+
+
+# ---------- actions ----------
+def port_arg(a):
+    if len(a) != 2 or not a[0].isdigit() or not 1 <= int(a[0]) <= 65535 or a[1] not in ('tcp', 'udp'):
+        raise ValueError('Port attendu : un nombre de 1 à 65535, puis tcp ou udp.')
+    return f'{int(a[0])}/{a[1]}'
+
+
+def fw_open(a):
+    p = port_arg(a)
+    if not has('ufw'):
+        raise ValueError('Le pare-feu ufw n\'est pas installé.')
+    rc, o = run(['ufw', 'allow', p])
+    if rc != 0:
+        raise ValueError(o.strip()[:300])
+    return {'port': p}
+
+
+def fw_close(a):
+    p = port_arg(a)
+    if p in PROTECTED:
+        raise ValueError(f'{p} sert au panneau et aux sites : il reste ouvert.')
+    if p.split('/')[0] in ssh_ports() and p.endswith('/tcp'):
+        raise ValueError(f'{p} est le port SSH de ce serveur : le fermer vous couperait l\'accès.')
+    rc, o = run(['ufw', 'delete', 'allow', p])
+    if rc != 0:
+        raise ValueError(o.strip()[:300] or 'Règle introuvable.')
+    return {'port': p}
+
+
+def f2b_unban(a):
+    if len(a) != 1:
+        raise ValueError('Adresse IP attendue.')
+    ip = str(ipaddress.ip_address(a[0]))
+    rc, o = run(['fail2ban-client', 'unban', ip], 20)
+    if rc != 0:
+        raise ValueError(o.strip()[:300])
+    return {'ip': ip}
+
+
+def detach(script):
+    """Tâche longue hors du service oneshot (systemd la tuerait à sa fin)."""
+    if has('systemd-run') and os.path.isdir('/run/systemd/system'):
+        run(['systemd-run', '--unit', f'elvishost-job-{int(time.time())}', '--no-block', '/bin/bash', '-c', script])
+    else:
+        subprocess.Popen(['/bin/bash', '-c', script], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def apt_upgrade(_):
+    if read(os.path.join(OUT, 'apt-etat')).strip() == 'running':
+        raise ValueError('Des mises à jour sont déjà en cours d\'installation.')
+    write('apt-etat', 'running\n')
+    write('apt.log', '')
+    log = os.path.join(OUT, 'apt.log')
+    opts = '-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold'
+    detach(f'export DEBIAN_FRONTEND=noninteractive; {{ apt-get update && apt-get -y {opts} --with-new-pkgs upgrade && apt-get -y autoremove; }} >> {log} 2>&1; '
+           f'if [ $? = 0 ]; then echo done > {OUT}/apt-etat; else echo error > {OUT}/apt-etat; fi')
+    return {'started': True}
+
+
+def reboot(_):
+    if has('systemd-run') and os.path.isdir('/run/systemd/system'):
+        rc, o = run(['systemd-run', '--on-active=5', '--unit', f'elvishost-reboot-{int(time.time())}', '/bin/systemctl', 'reboot'])
+        if rc != 0:
+            raise ValueError(o.strip()[:300])
+        return {'in': 5}
+    raise ValueError('Redémarrage impossible : systemd absent.')
+
+
+def auto_updates(_):
+    rc, o = run(['dpkg', '-s', 'unattended-upgrades'])
+    if rc != 0:
+        rc, o = run(['apt-get', 'install', '-y', '-qq', 'unattended-upgrades'], 600)
+        if rc != 0:   # liste des paquets périmée ou réseau passager : on la recharge et on réessaie une fois
+            run(['apt-get', 'update', '-qq'], 300)
+            rc, o = run(['apt-get', 'install', '-y', '-qq', 'unattended-upgrades'], 600)
+        if rc != 0:
+            raise ValueError('Installation de unattended-upgrades impossible : ' + o.strip()[-300:])
+    with open('/etc/apt/apt.conf.d/20auto-upgrades', 'w') as f:
+        f.write('APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n')
+    return {'auto': True}
+
+
+def swap_create(_):
+    s = st_swap()
+    if s['swapMb'] > 0:
+        raise ValueError('Ce serveur a déjà une mémoire d\'appoint.')
+    if os.path.exists('/swapfile'):
+        raise ValueError('/swapfile existe déjà : vérifiez-le à la main (swapon --show).')
+    size = 2048 if s['ramMb'] <= 4096 else 4096
+    if os.statvfs('/').f_bavail * os.statvfs('/').f_frsize < (size + 2048) * 1024 * 1024:
+        raise ValueError(f'Pas assez d\'espace disque libre pour {size // 1024} Go de mémoire d\'appoint.')
+    for cmd in (['fallocate', '-l', f'{size}M', '/swapfile'], ['chmod', '600', '/swapfile'], ['mkswap', '/swapfile'], ['swapon', '/swapfile']):
+        rc, o = run(cmd, 300)
+        if rc != 0:
+            run(['swapoff', '/swapfile'])
+            try:
+                os.unlink('/swapfile')
+            except OSError:
+                pass
+            raise ValueError(f'Mémoire d\'appoint impossible ({cmd[0]}) : {o.strip()[:300]}')
+    fstab = read('/etc/fstab')
+    if '/swapfile' not in fstab:
+        with open('/etc/fstab', 'a') as f:
+            f.write('/swapfile none swap sw 0 0\n')
+    return {'swapMb': size}
+
+
+CMDS = {'status': status, 'fw-open': fw_open, 'fw-close': fw_close, 'f2b-unban': f2b_unban, 'apt-upgrade': apt_upgrade,
+        'reboot': reboot, 'auto-updates': auto_updates, 'swap-create': swap_create}
+
+
+def main():
+    raw = read(REQ, 400)
+    try:
+        os.unlink(REQ)
+    except OSError:
+        pass
+    parts = raw.split()
+    if len(parts) < 2 or not re.fullmatch(r'[a-z0-9]{8,32}', parts[0]) or parts[1] not in CMDS or any(not re.fullmatch(r'[A-Za-z0-9.:/_-]{1,64}', a) for a in parts[2:]):
+        write('resultat', json.dumps({'id': parts[0] if parts and re.fullmatch(r'[a-z0-9]{8,32}', parts[0]) else '', 'ok': False, 'error': 'Demande refusée.'}))
+        return
+    rid, cmd, args = parts[0], parts[1], parts[2:]
+    try:
+        res = {'id': rid, 'ok': True, 'data': CMDS[cmd](args)}
+    except Exception as e:
+        res = {'id': rid, 'ok': False, 'error': str(e)}
+    write('resultat', json.dumps(res))
+
+
+if __name__ == '__main__':
+    if os.geteuid() != 0:
+        sys.exit('Lancez : sudo elvishost sys')
+    main()
+PYEOF
+chmod 755 /usr/local/lib/elvishost/sysagent.py
+cat > /etc/systemd/system/elvishost-sys.path <<EOF
+[Unit]
+Description=ElvisHostCloud : demande d'administration du panneau
+[Path]
+PathExists=$DATA/sys-demande
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/elvishost-sys.service <<EOF
+[Unit]
+Description=ElvisHostCloud : agent système
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/elvishost/sysagent.py
+EOF
+
+# Protection contre la force brute : fail2ban surveille SSH (journal systemd) ; un récidiviste est banni une semaine
+SSHP=$(sshd -T 2>/dev/null | awk '/^port /{print $2}' | paste -sd, -); [ -n "$SSHP" ] || SSHP=22
+mkdir -p /etc/fail2ban/jail.d
+cat > /etc/fail2ban/jail.d/elvishost.conf <<EOF
+# Généré par ElvisHostCloud
+[DEFAULT]
+bantime = 1h
+findtime = 10m
+maxretry = 5
+[sshd]
+enabled = true
+port = $SSHP
+backend = systemd
+[recidive]
+enabled = true
+backend = auto
+logpath = /var/log/fail2ban.log
+bantime = 1w
+findtime = 1d
+EOF
+systemctl enable fail2ban >/dev/null 2>&1 || true; systemctl restart fail2ban >/dev/null 2>&1 || true
+# Mises à jour de sécurité automatiques (paquet unattended-upgrades)
+[ -s /etc/apt/apt.conf.d/20auto-upgrades ] || printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /etc/apt/apt.conf.d/20auto-upgrades
+
 cat > /usr/local/bin/elvishost <<'EOF'
 #!/bin/bash
 # Commande d'administration d'ElvisHostCloud sur ce serveur (à lancer avec sudo)
@@ -166,13 +504,27 @@ case "${1:-aide}" in
   logs)    journalctl -u "$SVC" -n "${2:-100}" --no-pager -f ;;
   restart) need_root restart; systemctl restart "$SVC"; echo "ElvisHostCloud redémarré." ;;
   update)  need_root update; T=$(mktemp); trap 'rm -f "$T"' EXIT; if [ -n "${ELVIS_BASE:-}" ]; then curl -fsSL "$ELVIS_BASE/install.sh" -o "$T"; else curl -fsSL --connect-timeout 15 "$GH_RAW/install.sh" -o "$T" || curl -fsSL --connect-timeout 15 "$SECOURS/install.sh" -o "$T"; fi; bash "$T" ;;
+  mail-ports)   # 25 SMTP, 465/587 envoi, 143/993 IMAP, 4190 Sieve, 7443/7444 panneau X3 et webmail (par Caddy)
+    need_root mail-ports; P="25 465 587 143 993 4190 7443 7444"
+    W=$(head -c 10 "$DATA/ports-demande" 2>/dev/null | tr -cd 'a-z' || true); rm -f "$DATA/ports-demande"
+    [ -n "$W" ] || W=$(tr -cd 'a-z' < /var/lib/elvishost-sys/ports-etat 2>/dev/null || true)
+    [ -n "$W" ] || { [ -s "$DATA/x3-smtp/.env" ] && W=open || W=close; }
+    case "$W" in
+      open)  for p in $P; do ufw allow "$p/tcp" >/dev/null; done ;;
+      close) for p in $P; do ufw delete allow "$p/tcp" >/dev/null 2>&1 || true; done ;;
+      *) echo "Demande inconnue : $W"; exit 1 ;;
+    esac
+    for p in 110 995; do ufw delete allow "$p/tcp" >/dev/null 2>&1 || true; done   # POP3 : X3 ne l'utilise pas
+    install -d -m 755 /var/lib/elvishost-sys; echo "$W" > /var/lib/elvishost-sys/ports-etat; chmod 644 /var/lib/elvishost-sys/ports-etat
+    [ "$W" = open ] && echo "Ports de messagerie ouverts." || echo "Ports de messagerie fermés (messagerie X3 non installée)." ;;
+  sys)     need_root sys; exec /usr/bin/python3 /usr/local/lib/elvishost/sysagent.py ;;
   version) cat /opt/elvishostcloud/resources/app-version 2>/dev/null || echo inconnue ;;
   uninstall)
     need_root uninstall
     read -r -p "Désinstaller ElvisHostCloud ? Les données de $DATA sont gardées. [o/N] " a; [ "$a" = o ] || exit 0
-    systemctl disable --now "$SVC" elvishost-update.path 2>/dev/null || true; rm -f "/etc/systemd/system/$SVC.service" /etc/systemd/system/elvishost-update.* /usr/local/bin/elvishost; rm -rf /opt/elvishostcloud; systemctl daemon-reload
+    systemctl disable --now "$SVC" elvishost-update.path elvishost-ports.path elvishost-sys.path 2>/dev/null || true; rm -f "/etc/systemd/system/$SVC.service" /etc/systemd/system/elvishost-update.* /etc/systemd/system/elvishost-ports.* /etc/systemd/system/elvishost-sys.* /usr/local/bin/elvishost; rm -rf /usr/local/lib/elvishost /var/lib/elvishost-sys /etc/fail2ban/jail.d/elvishost.conf; rm -rf /opt/elvishostcloud; systemctl daemon-reload
     echo "Désinstallé. Données gardées dans $DATA (supprimez /var/lib/elvishost pour tout effacer). Docker et Caddy restent installés." ;;
-  *) echo "elvishost code | status | logs [n] | restart | update | version | uninstall" ;;
+  *) echo "elvishost code | status | logs [n] | restart | update | version | mail-ports | uninstall" ;;
 esac
 EOF
 chmod 755 /usr/local/bin/elvishost
@@ -181,13 +533,14 @@ step "Pare-feu…"
 # Port(s) SSH réellement utilisés, pour ne jamais se couper l'accès au serveur
 SSH_PORTS=$(sshd -T 2>/dev/null | awk '/^port /{print $2}'); [ -n "$SSH_PORTS" ] || SSH_PORTS=22
 for p in $SSH_PORTS; do ufw allow "$p/tcp" >/dev/null; done
-for p in 80 443 7443 7444 25 465 587 143 993 110 995 4190; do ufw allow "$p/tcp" >/dev/null; done
+for p in 80 443; do ufw allow "$p/tcp" >/dev/null; done
 ufw allow 443/udp >/dev/null   # HTTP/3
 if ! ufw status | grep -q "Status: active"; then ufw --force enable >/dev/null; fi
+/usr/local/bin/elvishost mail-ports >/dev/null   # messagerie X3 installée : ses ports restent ouverts ; sinon ils sont fermés
 
 systemctl daemon-reload
-systemctl enable "$SVC" elvishost-update.path >/dev/null 2>&1
-systemctl restart elvishost-update.path >/dev/null 2>&1 || true
+systemctl enable "$SVC" elvishost-update.path elvishost-ports.path elvishost-sys.path >/dev/null 2>&1
+systemctl restart elvishost-update.path elvishost-ports.path elvishost-sys.path >/dev/null 2>&1 || true
 systemctl restart "$SVC"
 echo "$V" > "$APP/resources/app-version"
 
