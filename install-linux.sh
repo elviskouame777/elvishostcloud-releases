@@ -1,16 +1,18 @@
 #!/bin/bash
 # ElvisHostCloud — édition Serveur Linux (VPS Ubuntu 22.04 / 24.04, Debian 12 ; x86_64 et arm64).
 #   curl -fsSL https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main/install.sh | sudo bash
-#   (secours : curl -fsSL https://maj.evostudio.fr/cloudhost/install.sh | sudo bash)
+#   (ou : curl -fsSL https://up.egs.ci/cloudhost/install.sh | sudo bash, ou https://maj.evostudio.fr/cloudhost/install.sh)
 # Installe : Docker Engine, Caddy (HTTPS automatique), ElvisHostCloud dans /opt/elvishostcloud, un compte de service
 # « elvishost » (données dans /var/lib/elvishost), le service systemd « elvishostcloud » et la commande « elvishost ».
 # Relancer le script met simplement à jour (les données sont gardées).
 set -euo pipefail
-# Source principale : GitHub Releases ; secours : maj.evostudio.fr (ELVIS_BASE impose un autre serveur)
+# Trois sources : GitHub Releases, up.egs.ci et maj.evostudio.fr. La version la plus récente annoncée l'emporte, les
+# autres servent de secours pour le téléchargement (ELVIS_BASE impose un seul serveur).
 GH_RAW="https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main"
 GH_DL="https://github.com/elviskouame777/elvishostcloud-releases/releases/latest/download"
+UP="https://up.egs.ci/cloudhost"
 SECOURS="https://maj.evostudio.fr/cloudhost"
-BASE="${ELVIS_BASE:-$GH_DL}"
+SOURCES="${ELVIS_BASE:-$GH_DL $UP $SECOURS}"
 APP=/opt/elvishostcloud
 HOME_DIR=/var/lib/elvishost
 DATA="$HOME_DIR/data"
@@ -97,14 +99,25 @@ usermod -aG docker "$USER_NAME"
 mkdir -p "$DATA"; chown -R "$USER_NAME:$USER_NAME" "$HOME_DIR"; chmod 750 "$HOME_DIR"
 
 step "Téléchargement d'ElvisHostCloud…"
-META=$(curl -fsSL --connect-timeout 15 "$BASE/latest-linux.json") || { [ "$BASE" != "$SECOURS" ] && echo "${Y}Serveur principal injoignable : serveur de secours.${N}" && BASE="$SECOURS" && META=$(curl -fsSL --connect-timeout 15 "$BASE/latest-linux.json"); } || die "Serveurs de mise à jour injoignables."
-V=$(printf '%s' "$META" | jq -r .version)
+V=""; META=""; OKSRC=""
+for S in $SOURCES; do
+  M=$(curl -fsSL --connect-timeout 15 --max-time 60 "$S/latest-linux.json" 2>/dev/null) || { echo "${Y}Source injoignable : ${S%/releases/*}${N}"; continue; }
+  SV=$(printf '%s' "$M" | jq -r '.version // empty' 2>/dev/null || true)
+  [ -n "$SV" ] || continue
+  if [ -z "$V" ] || [ "$(printf '%s\n%s\n' "$V" "$SV" | sort -V | tail -1)" != "$V" ]; then V="$SV"; META="$M"; OKSRC="$S"   # plus récente
+  elif [ "$SV" = "$V" ]; then OKSRC="$OKSRC $S"; fi                                                                         # même version : secours
+done
+[ -n "$V" ] || die "Serveurs de mise à jour injoignables (GitHub, up.egs.ci, maj.evostudio.fr)."
 URL=$(printf '%s' "$META" | jq -r ".files.\"$ARCH\".url // empty")
 SHA=$(printf '%s' "$META" | jq -r ".files.\"$ARCH\".sha256 // empty")
 [ -n "$URL" ] && [ -n "$SHA" ] || die "Pas de version pour ce processeur ($ARCH)."
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
-curl -fL --progress-bar "$BASE/$URL" -o "$TMP/app.tar.gz" || { [ "$BASE" != "$SECOURS" ] && echo "${Y}Téléchargement impossible : serveur de secours.${N}" && curl -fL --progress-bar "$SECOURS/$URL" -o "$TMP/app.tar.gz"; } || die "Téléchargement impossible."
-echo "$SHA  $TMP/app.tar.gz" | sha256sum -c --quiet - || die "Fichier abîmé (empreinte différente) : relancez la commande."
+GOT=""
+for S in $OKSRC; do
+  if curl -fL --progress-bar "$S/$URL" -o "$TMP/app.tar.gz" && echo "$SHA  $TMP/app.tar.gz" | sha256sum -c --quiet - >/dev/null 2>&1; then GOT=1; break; fi
+  echo "${Y}Téléchargement impossible ou fichier abîmé (${S%/releases/*}) : source suivante.${N}"
+done
+[ -n "$GOT" ] || die "Téléchargement impossible (ou fichier abîmé) : relancez la commande."
 mkdir -p "$TMP/x"; tar -xzf "$TMP/app.tar.gz" -C "$TMP/x"
 SRC=$(dirname "$(find "$TMP/x" -maxdepth 2 -type f -name elvishostcloud | head -1)")
 [ -x "$SRC/elvishostcloud" ] || die "Archive inattendue."
@@ -495,7 +508,7 @@ cat > /usr/local/bin/elvishost <<'EOF'
 #!/bin/bash
 # Commande d'administration d'ElvisHostCloud sur ce serveur (à lancer avec sudo)
 set -euo pipefail
-DATA=/var/lib/elvishost/data; SVC=elvishostcloud; GH_RAW="https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main"; SECOURS="https://maj.evostudio.fr/cloudhost"
+DATA=/var/lib/elvishost/data; SVC=elvishostcloud; GH_RAW="https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main"; UP="https://up.egs.ci/cloudhost"; SECOURS="https://maj.evostudio.fr/cloudhost"
 need_root() { [ "$(id -u)" = 0 ] || { echo "Lancez : sudo elvishost $*"; exit 1; }; }
 ip() { curl -fsS --max-time 6 https://1.1.1.1/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p'; }
 case "${1:-aide}" in
@@ -503,7 +516,7 @@ case "${1:-aide}" in
   status)  systemctl --no-pager status "$SVC" caddy docker | grep -E '●|Active:' ;;
   logs)    journalctl -u "$SVC" -n "${2:-100}" --no-pager -f ;;
   restart) need_root restart; systemctl restart "$SVC"; echo "ElvisHostCloud redémarré." ;;
-  update)  need_root update; T=$(mktemp); trap 'rm -f "$T"' EXIT; if [ -n "${ELVIS_BASE:-}" ]; then curl -fsSL "$ELVIS_BASE/install.sh" -o "$T"; else curl -fsSL --connect-timeout 15 "$GH_RAW/install.sh" -o "$T" || curl -fsSL --connect-timeout 15 "$SECOURS/install.sh" -o "$T"; fi; bash "$T" ;;
+  update)  need_root update; T=$(mktemp); trap 'rm -f "$T"' EXIT; if [ -n "${ELVIS_BASE:-}" ]; then curl -fsSL "$ELVIS_BASE/install.sh" -o "$T"; else { curl -fsSL --connect-timeout 15 "$GH_RAW/install.sh" -o "$T" && [ -s "$T" ]; } || { curl -fsSL --connect-timeout 15 "$UP/install.sh" -o "$T" && [ -s "$T" ]; } || curl -fsSL --connect-timeout 15 "$SECOURS/install.sh" -o "$T"; fi; bash "$T" ;;
   mail-ports)   # 25 SMTP, 465/587 envoi, 143/993 IMAP, 4190 Sieve, 7443/7444 panneau X3 et webmail (par Caddy)
     need_root mail-ports; P="25 465 587 143 993 4190 7443 7444"
     W=$(head -c 10 "$DATA/ports-demande" 2>/dev/null | tr -cd 'a-z' || true); rm -f "$DATA/ports-demande"
