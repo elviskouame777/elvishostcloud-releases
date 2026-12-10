@@ -1,15 +1,15 @@
 #!/bin/bash
 # ElvisHostCloud — installation en une commande sur Mac (et sur un serveur Linux : voir install-linux.sh) :
-#   curl -fsSL https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main/install.sh | bash   (ou https://up.egs.ci/cloudhost/install.sh, ou https://maj.evostudio.fr/cloudhost/install.sh)
+#   curl -fsSL https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main/install.sh | bash   (ou https://up.egs.ci/cloudhost/install.sh)
 # Télécharge le dernier installateur, vérifie son empreinte, l'installe, puis ouvre l'application.
 set -euo pipefail
-BASE="https://maj.evostudio.fr/cloudhost"   # installateur Mac (.pkg) : up.egs.ci et maj.evostudio.fr, la plus récente l'emporte
-UP="https://up.egs.ci/cloudhost"
+UP="https://up.egs.ci/cloudhost"   # installateur Mac (.pkg)
+BASE="$UP"
 GH_RAW="https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main"
-# Serveur Linux (VPS) : édition Serveur, installée par install-linux.sh (GitHub d'abord, puis up.egs.ci, puis maj.evostudio.fr)
+# Serveur Linux (VPS) : édition Serveur, installée par install-linux.sh (GitHub d'abord, puis up.egs.ci)
 if [ "$(uname -s)" = "Linux" ]; then
   T=$(mktemp); trap 'rm -f "$T"' EXIT
-  { curl -fsSL --connect-timeout 15 "$GH_RAW/install-linux.sh" -o "$T" && [ -s "$T" ]; } || { echo "GitHub injoignable : serveur de secours."; { curl -fsSL --connect-timeout 15 "$UP/install-linux.sh" -o "$T" && [ -s "$T" ]; } || curl -fsSL --connect-timeout 15 "$BASE/install-linux.sh" -o "$T"; }
+  { curl -fsSL --connect-timeout 15 "$GH_RAW/install-linux.sh" -o "$T" && [ -s "$T" ]; } || { echo "GitHub injoignable : serveur de secours."; curl -fsSL --connect-timeout 15 "$UP/install-linux.sh" -o "$T"; }
   if [ "$(id -u)" = 0 ]; then bash "$T" "$@"; else sudo bash "$T" "$@"; fi
   exit $?
 fi
@@ -17,7 +17,7 @@ if [ "$(uname -s)" != "Darwin" ]; then echo "Ce script est pour Mac et Linux. So
 B=$(printf '\033[1m'); G=$(printf '\033[32m'); R=$(printf '\033[31m'); N=$(printf '\033[0m')
 echo; echo "${B}ElvisHostCloud${N} — Chez vous, à l'abri"; echo
 YML=""; V=""; SRC=""
-for S in "$UP" "$BASE"; do
+for S in "$UP"; do
   Y1=$(curl -fsSL --connect-timeout 15 "$S/latest-mac.yml" 2>/dev/null) || continue
   V1=$(printf '%s\n' "$Y1" | awk '/^version:/{print $2; exit}')
   [ -n "$V1" ] || continue
@@ -29,7 +29,7 @@ SHA=$(printf '%s\n' "$YML" | awk '/^pkgSha512:/{print $2; exit}')
 [ -n "$PKG" ] && [ -n "$SHA" ] || { echo "${R}Installateur introuvable sur le serveur.${N}"; exit 1; }
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 echo "→ Téléchargement de la version $V…"
-curl -fL --progress-bar "$SRC/$PKG" -o "$TMP/ElvisHostCloud.pkg" || { [ "$SRC" != "$BASE" ] && curl -fL --progress-bar "$BASE/$PKG" -o "$TMP/ElvisHostCloud.pkg"; }
+curl -fL --progress-bar "$SRC/$PKG" -o "$TMP/ElvisHostCloud.pkg"
 echo "→ Vérification du fichier…"
 GOT=$(openssl dgst -sha512 -binary "$TMP/ElvisHostCloud.pkg" | base64 | tr -d '\n')
 [ "$GOT" = "$SHA" ] || { echo "${R}Fichier abîmé (empreinte différente) : relancez la commande.${N}"; exit 1; }
