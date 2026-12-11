@@ -1,15 +1,15 @@
 #!/bin/bash
 # ElvisHostCloud — installation en une commande sur Mac (et sur un serveur Linux : voir install-linux.sh) :
-#   curl -fsSL https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main/install.sh | bash   (ou https://up.egs.ci/cloudhost/install.sh)
+#   curl -fsSL https://up.egs.ci/cloudhost/install.sh | bash
 # Télécharge le dernier installateur, vérifie son empreinte, l'installe, puis ouvre l'application.
 set -euo pipefail
 UP="https://up.egs.ci/cloudhost"   # installateur Mac (.pkg)
 BASE="$UP"
 GH_RAW="https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main"
-# Serveur Linux (VPS) : édition Serveur, installée par install-linux.sh (GitHub d'abord, puis up.egs.ci)
+# Serveur Linux (VPS) : édition Serveur, installée par install-linux.sh (up.egs.ci d'abord, GitHub en secours)
 if [ "$(uname -s)" = "Linux" ]; then
   T=$(mktemp); trap 'rm -f "$T"' EXIT
-  { curl -fsSL --connect-timeout 15 "$GH_RAW/install-linux.sh" -o "$T" && [ -s "$T" ]; } || { echo "GitHub injoignable : serveur de secours."; curl -fsSL --connect-timeout 15 "$UP/install-linux.sh" -o "$T"; }
+  { curl -fsSL --connect-timeout 15 "$UP/install-linux.sh" -o "$T" && [ -s "$T" ]; } || { echo "up.egs.ci injoignable : serveur de secours."; curl -fsSL --connect-timeout 15 "$GH_RAW/install-linux.sh" -o "$T"; }
   if [ "$(id -u)" = 0 ]; then bash "$T" "$@"; else sudo bash "$T" "$@"; fi
   exit $?
 fi
