@@ -1,17 +1,16 @@
 #!/bin/bash
 # ElvisHostCloud — édition Serveur Linux (VPS Ubuntu 22.04 / 24.04, Debian 12 ; x86_64 et arm64).
-#   curl -fsSL https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main/install.sh | sudo bash
-#   (ou : curl -fsSL https://up.egs.ci/cloudhost/install.sh | sudo bash)
+#   curl -fsSL https://up.egs.ci/cloudhost/install.sh | sudo bash
 # Installe : Docker Engine, Caddy (HTTPS automatique), ElvisHostCloud dans /opt/elvishostcloud, un compte de service
 # « elvishost » (données dans /var/lib/elvishost), le service systemd « elvishostcloud » et la commande « elvishost ».
 # Relancer le script met simplement à jour (les données sont gardées).
 set -euo pipefail
-# Deux sources : GitHub Releases et up.egs.ci. La version la plus récente annoncée l'emporte, les
+# Deux sources : up.egs.ci (principale) et GitHub Releases (secours). La version la plus récente annoncée l'emporte, les
 # autres servent de secours pour le téléchargement (ELVIS_BASE impose un seul serveur).
 GH_RAW="https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main"
 GH_DL="https://github.com/elviskouame777/elvishostcloud-releases/releases/latest/download"
 UP="https://up.egs.ci/cloudhost"
-SOURCES="${ELVIS_BASE:-$GH_DL $UP}"
+SOURCES="${ELVIS_BASE:-$UP $GH_DL}"
 APP=/opt/elvishostcloud
 HOME_DIR=/var/lib/elvishost
 DATA="$HOME_DIR/data"
@@ -22,7 +21,7 @@ step() { echo "${B}→${N} $*"; }
 die() { echo "${R}✗ $*${N}" >&2; exit 1; }
 
 [ "$(uname -s)" = "Linux" ] || die "Ce script est pour un serveur Linux."
-[ "$(id -u)" = 0 ] || die "Lancez-le en administrateur : curl -fsSL $GH_RAW/install.sh | sudo bash"
+[ "$(id -u)" = 0 ] || die "Lancez-le en administrateur : curl -fsSL $UP/install.sh | sudo bash"
 . /etc/os-release 2>/dev/null || true
 case "${ID:-}:${ID_LIKE:-}" in ubuntu:*|debian:*|*:*debian*|*:*ubuntu*) ;; *) die "Système non pris en charge (${PRETTY_NAME:-inconnu}) : Ubuntu 22.04/24.04 ou Debian 12.";; esac
 case "$(uname -m)" in x86_64|amd64) ARCH=x64 ;; aarch64|arm64) ARCH=arm64 ;; *) die "Processeur non pris en charge : $(uname -m)";; esac
@@ -106,7 +105,7 @@ for S in $SOURCES; do
   if [ -z "$V" ] || [ "$(printf '%s\n%s\n' "$V" "$SV" | sort -V | tail -1)" != "$V" ]; then V="$SV"; META="$M"; OKSRC="$S"   # plus récente
   elif [ "$SV" = "$V" ]; then OKSRC="$OKSRC $S"; fi                                                                         # même version : secours
 done
-[ -n "$V" ] || die "Serveurs de mise à jour injoignables (GitHub, up.egs.ci)."
+[ -n "$V" ] || die "Serveurs de mise à jour injoignables (up.egs.ci, GitHub)."
 URL=$(printf '%s' "$META" | jq -r ".files.\"$ARCH\".url // empty")
 SHA=$(printf '%s' "$META" | jq -r ".files.\"$ARCH\".sha256 // empty")
 [ -n "$URL" ] && [ -n "$SHA" ] || die "Pas de version pour ce processeur ($ARCH)."
@@ -515,7 +514,7 @@ case "${1:-aide}" in
   status)  systemctl --no-pager status "$SVC" caddy docker | grep -E '●|Active:' ;;
   logs)    journalctl -u "$SVC" -n "${2:-100}" --no-pager -f ;;
   restart) need_root restart; systemctl restart "$SVC"; echo "ElvisHostCloud redémarré." ;;
-  update)  need_root update; T=$(mktemp); trap 'rm -f "$T"' EXIT; if [ -n "${ELVIS_BASE:-}" ]; then curl -fsSL "$ELVIS_BASE/install.sh" -o "$T"; else { curl -fsSL --connect-timeout 15 "$GH_RAW/install.sh" -o "$T" && [ -s "$T" ]; } || curl -fsSL --connect-timeout 15 "$UP/install.sh" -o "$T"; fi; bash "$T" ;;
+  update)  need_root update; T=$(mktemp); trap 'rm -f "$T"' EXIT; if [ -n "${ELVIS_BASE:-}" ]; then curl -fsSL "$ELVIS_BASE/install.sh" -o "$T"; else { curl -fsSL --connect-timeout 15 "$UP/install.sh" -o "$T" && [ -s "$T" ]; } || curl -fsSL --connect-timeout 15 "$GH_RAW/install.sh" -o "$T"; fi; bash "$T" ;;
   mail-ports)   # 25 SMTP, 465/587 envoi, 143/993 IMAP, 4190 Sieve, 7443/7444 panneau X3 et webmail (par Caddy)
     need_root mail-ports; P="25 465 587 143 993 4190 7443 7444"
     W=$(head -c 10 "$DATA/ports-demande" 2>/dev/null | tr -cd 'a-z' || true); rm -f "$DATA/ports-demande"
