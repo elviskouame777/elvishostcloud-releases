@@ -47,9 +47,9 @@ if [ "$RAM_MB" -le 4096 ] && [ "$SWAP_MB" -eq 0 ] && [ ! -e /swapfile ] && [ "$(
   else rm -f /swapfile; echo "  (mémoire d'appoint impossible ici, on continue sans)"; fi
 fi
 
-step "Outils des sites (Git, Redis, PostgreSQL, MySQL, bac à sable PHP)…"
+step "Outils des sites (Git, 7-Zip, Redis, PostgreSQL, MySQL, bac à sable PHP)…"
 # Redis et PostgreSQL du système : ElvisHostCloud lance ses propres instances (127.0.0.1, ses données) ; services par défaut coupés
-EXTRA="git python3 bubblewrap xz-utils redis-server postgresql $(pkg libaio1t64 libaio1) libnuma1"
+EXTRA="git python3 bubblewrap xz-utils $(pkg 7zip p7zip-full) redis-server postgresql $(pkg libaio1t64 libaio1) libnuma1"
 [ "$ARCH" = arm64 ] && EXTRA="$EXTRA $(pkg mysql-server-core-8.0) $(pkg mysql-client-8.0)"   # MySQL officiel x86_64 seulement : arm64 = paquets
 apt-get install -y -qq $EXTRA >/dev/null
 for s in redis-server postgresql mysql; do systemctl disable --now "$s" >/dev/null 2>&1 || true; done
