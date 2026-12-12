@@ -1,7 +1,7 @@
 #!/bin/bash
-# ElvisHostCloud — édition Serveur Linux (VPS Ubuntu 22.04 / 24.04, Debian 12 ; x86_64 et arm64).
+# EkPanel — édition Serveur Linux (VPS Ubuntu 22.04 / 24.04, Debian 12 ; x86_64 et arm64).
 #   curl -fsSL https://up.egs.ci/cloudhost/install.sh | sudo bash
-# Installe : Docker Engine, Caddy (HTTPS automatique), ElvisHostCloud dans /opt/elvishostcloud, un compte de service
+# Installe : Docker Engine, Caddy (HTTPS automatique), EkPanel dans /opt/elvishostcloud, un compte de service
 # « elvishost » (données dans /var/lib/elvishost), le service systemd « elvishostcloud » et la commande « elvishost ».
 # Relancer le script met simplement à jour (les données sont gardées).
 set -euo pipefail
@@ -27,7 +27,7 @@ case "${ID:-}:${ID_LIKE:-}" in ubuntu:*|debian:*|*:*debian*|*:*ubuntu*) ;; *) di
 case "$(uname -m)" in x86_64|amd64) ARCH=x64 ;; aarch64|arm64) ARCH=arm64 ;; *) die "Processeur non pris en charge : $(uname -m)";; esac
 command -v systemctl >/dev/null || die "systemd est nécessaire."
 
-echo; echo "${B}ElvisHostCloud${N} — édition Serveur Linux"; echo
+echo; echo "${B}EkPanel${N} — édition Serveur Linux"; echo
 export DEBIAN_FRONTEND=noninteractive
 
 step "Paquets du système…"
@@ -48,7 +48,7 @@ if [ "$RAM_MB" -le 4096 ] && [ "$SWAP_MB" -eq 0 ] && [ ! -e /swapfile ] && [ "$(
 fi
 
 step "Outils des sites (Git, 7-Zip, Redis, PostgreSQL, MySQL, bac à sable PHP)…"
-# Redis et PostgreSQL du système : ElvisHostCloud lance ses propres instances (127.0.0.1, ses données) ; services par défaut coupés
+# Redis et PostgreSQL du système : EkPanel lance ses propres instances (127.0.0.1, ses données) ; services par défaut coupés
 EXTRA="git python3 bubblewrap xz-utils $(pkg 7zip p7zip-full) redis-server postgresql $(pkg libaio1t64 libaio1) libnuma1"
 [ "$ARCH" = arm64 ] && EXTRA="$EXTRA $(pkg mysql-server-core-8.0) $(pkg mysql-client-8.0)"   # MySQL officiel x86_64 seulement : arm64 = paquets
 apt-get install -y -qq $EXTRA >/dev/null
@@ -70,22 +70,22 @@ if ! command -v caddy >/dev/null; then
   curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
   apt-get update -qq && apt-get install -y -qq caddy >/dev/null
 fi
-# Caddy garde la configuration envoyée par ElvisHostCloud (--resume) ; en attendant, une page d'attente
+# Caddy garde la configuration envoyée par EkPanel (--resume) ; en attendant, une page d'attente
 mkdir -p /etc/systemd/system/caddy.service.d
 cat > /etc/systemd/system/caddy.service.d/elvishost.conf <<'EOF'
 [Service]
 ExecStart=
 ExecStart=/usr/bin/caddy run --environ --resume --config /etc/caddy/Caddyfile
 EOF
-if ! grep -q ElvisHostCloud /etc/caddy/Caddyfile 2>/dev/null; then
+if ! grep -qE 'EkPanel|ElvisHostCloud' /etc/caddy/Caddyfile 2>/dev/null; then
   [ -f /etc/caddy/Caddyfile ] && cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.avant-elvishost-$(date +%s)"
   cat > /etc/caddy/Caddyfile <<'EOF'
-# ElvisHostCloud : configuration de départ, remplacée par celle du panneau dès son démarrage.
+# EkPanel : configuration de départ, remplacée par celle du panneau dès son démarrage.
 {
   admin 127.0.0.1:2019
 }
 :80 {
-  respond "ElvisHostCloud démarre…" 503
+  respond "EkPanel démarre…" 503
 }
 EOF
 fi
@@ -96,7 +96,7 @@ id "$USER_NAME" >/dev/null 2>&1 || useradd --system --home-dir "$HOME_DIR" --cre
 usermod -aG docker "$USER_NAME"
 mkdir -p "$DATA"; chown -R "$USER_NAME:$USER_NAME" "$HOME_DIR"; chmod 750 "$HOME_DIR"
 
-step "Téléchargement d'ElvisHostCloud…"
+step "Téléchargement d'EkPanel…"
 V=""; META=""; OKSRC=""
 for S in $SOURCES; do
   M=$(curl -fsSL --connect-timeout 15 --max-time 60 "$S/latest-linux.json" 2>/dev/null) || { echo "${Y}Source injoignable : ${S%/releases/*}${N}"; continue; }
@@ -129,7 +129,7 @@ rm -rf "$APP.old"
 step "Service systemd…"
 cat > "/etc/systemd/system/$SVC.service" <<EOF
 [Unit]
-Description=ElvisHostCloud (édition Serveur)
+Description=EkPanel (édition Serveur)
 After=network-online.target docker.service caddy.service
 Wants=network-online.target docker.service caddy.service
 
@@ -158,7 +158,7 @@ EOF
 # Mises à jour demandées depuis le panneau : le service dépose « maj-demandee », systemd lance la mise à jour en administrateur
 cat > /etc/systemd/system/elvishost-update.path <<EOF
 [Unit]
-Description=ElvisHostCloud : mise à jour demandée par le panneau
+Description=EkPanel : mise à jour demandée par le panneau
 [Path]
 PathExists=$DATA/maj-demandee
 [Install]
@@ -166,7 +166,7 @@ WantedBy=multi-user.target
 EOF
 cat > /etc/systemd/system/elvishost-update.service <<EOF
 [Unit]
-Description=ElvisHostCloud : installation de la mise à jour
+Description=EkPanel : installation de la mise à jour
 [Service]
 Type=oneshot
 ExecStartPre=/bin/rm -f $DATA/maj-demandee
@@ -177,7 +177,7 @@ EOF
 # « ports-demande » (open ou close), systemd lance « elvishost mail-ports » en administrateur.
 cat > /etc/systemd/system/elvishost-ports.path <<EOF
 [Unit]
-Description=ElvisHostCloud : ports de messagerie demandés par le panneau
+Description=EkPanel : ports de messagerie demandés par le panneau
 [Path]
 PathExists=$DATA/ports-demande
 [Install]
@@ -185,18 +185,18 @@ WantedBy=multi-user.target
 EOF
 cat > /etc/systemd/system/elvishost-ports.service <<EOF
 [Unit]
-Description=ElvisHostCloud : ouverture ou fermeture des ports de messagerie
+Description=EkPanel : ouverture ou fermeture des ports de messagerie
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/elvishost mail-ports
 EOF
 
 # Agent système : le panneau (sans droits) dépose « sys-demande », systemd lance l'agent en administrateur.
-# Liste fermée de commandes (état, pare-feu, mises à jour, redémarrage, fail2ban, swap) ; réponses dans /var/lib/elvishost-sys.
+# Liste fermée de commandes (état, pare-feu, mises à jour, redémarrage, fail2ban, swap, CrowdSec) ; réponses dans /var/lib/elvishost-sys.
 install -d -m 755 -o root -g root /usr/local/lib/elvishost /var/lib/elvishost-sys
 cat > /usr/local/lib/elvishost/sysagent.py <<'PYEOF'
 #!/usr/bin/env python3
-# Agent système d'ElvisHostCloud (édition Serveur Linux), lancé en administrateur par systemd (elvishost-sys.path)
+# Agent système d'EkPanel (édition Serveur Linux), lancé en administrateur par systemd (elvishost-sys.path)
 # quand le panneau, qui tourne sous le compte sans droits « elvishost », dépose une demande dans son dossier de données.
 # Seules les commandes ci-dessous existent, chaque argument est vérifié. Les réponses sont écrites dans un dossier
 # appartenant à root (le compte du panneau peut les lire, pas les remplacer ni y poser de lien symbolique).
@@ -321,9 +321,153 @@ def st_swap():
     return {'ramMb': mem.get('MemTotal', 0) // 1024, 'swapMb': mem.get('SwapTotal', 0) // 1024}
 
 
+# ---------- CrowdSec : détection des attaques (journaux de Caddy et de SSH) + liste d'adresses malveillantes partagée ----------
+CS_WL = '/etc/crowdsec/parsers/s02-enrich/elvishost-whitelist.yaml'
+
+
+def cs_job():
+    return {'state': read(os.path.join(OUT, 'cs-etat')).strip() or 'idle', 'log': read(os.path.join(OUT, 'cs.log'))[-4000:]}
+
+
+def cs_allowed():
+    return re.findall(r'^\s*-\s*"([0-9a-fA-F.:/]+)"', read(CS_WL), re.M)
+
+
+def st_cs():
+    if not has('cscli'):
+        return {'installed': False, 'job': cs_job()}
+    act = lambda u: run(['systemctl', 'is-active', u], 10)[1].strip() == 'active'
+    out = {'installed': True, 'running': act('crowdsec'), 'bouncer': act('crowdsec-firewall-bouncer'), 'job': cs_job(),
+           'caddyLog': os.path.exists('/etc/crowdsec/acquis.d/elvishost-caddy.yaml'), 'allowed': cs_allowed(), 'bans': [], 'alerts': [], 'community': 0}
+    rc, o = run(['cscli', 'decisions', 'list', '-o', 'json'], 40)
+    try:
+        for a in json.loads(o or 'null') or []:
+            for d in a.get('decisions') or []:
+                if d.get('type') == 'ban':
+                    out['bans'].append({'ip': d.get('value'), 'why': d.get('scenario') or a.get('scenario'), 'until': d.get('duration'), 'origin': d.get('origin'),
+                                        'country': (a.get('source') or {}).get('cn', '')})
+    except ValueError:
+        pass
+    out['bans'] = out['bans'][:200]
+    rc, o = run(['cscli', 'decisions', 'list', '-a', '-o', 'raw'], 90)   # liste partagée (CAPI) et listes de blocage
+    out['community'] = sum(1 for l in o.splitlines()[1:] if re.search(r',(CAPI|lists),', l))
+    rc, o = run(['cscli', 'alerts', 'list', '-o', 'json', '-l', '15'], 40)
+    try:
+        for a in json.loads(o or 'null') or []:
+            src = a.get('source') or {}
+            out['alerts'].append({'ip': src.get('ip') or src.get('value'), 'why': a.get('scenario'), 'at': a.get('created_at') or a.get('start_at'),
+                                  'country': src.get('cn', ''), 'as': src.get('as_name', ''), 'events': a.get('events_count', 0)})
+    except ValueError:
+        pass
+    return out
+
+
+def cs_write_allowed(ips):
+    os.makedirs(os.path.dirname(CS_WL), exist_ok=True)
+    body = ''.join(f'    - "{i}"\n' for i in ips) or '    - "127.0.0.1"\n'
+    with open(CS_WL, 'w') as f:
+        f.write('# Généré par EkPanel : adresses de l\'administrateur, jamais bannies par CrowdSec\n'
+                'name: elvishost/whitelist\ndescription: "Administrateur EkPanel"\nwhitelist:\n  reason: "administrateur EkPanel"\n  ip:\n' + body)
+
+
+def cs_ips(a):
+    out = []
+    for x in a:
+        ip = str(ipaddress.ip_address(x))
+        if ip not in out:
+            out.append(ip)
+    return out
+
+
+def cs_install(a):
+    if read(os.path.join(OUT, 'cs-etat')).strip() == 'running':
+        raise ValueError('L\'installation de CrowdSec est déjà en cours.')
+    ips = cs_ips(a[:8])
+    cs_write_allowed(sorted(set(cs_allowed() + ips)))
+    write('cs-etat', 'running\n')
+    write('cs.log', '')
+    log = os.path.join(OUT, 'cs.log')
+    script = r"""set -e
+export DEBIAN_FRONTEND=noninteractive
+echo "== Dépôt officiel CrowdSec"
+if ! dpkg -s crowdsec >/dev/null 2>&1; then
+  curl -fsSL --retry 3 https://install.crowdsec.net | sh
+  # Version officielle seulement (celle d'Ubuntu est ancienne) : dépôt injoignable → on s'arrête, rien n'est installé
+  apt-cache policy crowdsec | grep -q packagecloud.io || { echo "Dépôt officiel CrowdSec injoignable (réseau ou DNS) : réessayez dans quelques minutes."; exit 1; }
+  apt-get install -y -qq crowdsec
+fi
+echo "== API locale sur 127.0.0.1:8095 (le port 8080 est souvent pris par une application)"
+sed -i -E 's#^(\s*listen_uri:).*#\1 127.0.0.1:8095#' /etc/crowdsec/config.yaml
+sed -i -E 's#^url:.*#url: http://127.0.0.1:8095/#' /etc/crowdsec/local_api_credentials.yaml
+echo "== Scénarios : sites (Caddy), failles web connues, SSH, système ; robots honnêtes (Google, Bing…) jamais bannis"
+cscli hub update
+cscli collections install crowdsecurity/caddy crowdsecurity/base-http-scenarios crowdsecurity/http-cve crowdsecurity/sshd crowdsecurity/linux crowdsecurity/whitelist-good-actors
+echo "== Journal des accès de Caddy"
+install -d -m 755 /var/log/caddy
+id caddy >/dev/null 2>&1 && chown caddy:caddy /var/log/caddy
+touch /var/log/caddy/access.log; id caddy >/dev/null 2>&1 && chown caddy:caddy /var/log/caddy/access.log
+mkdir -p /etc/crowdsec/acquis.d
+printf 'filenames:\n  - /var/log/caddy/access.log\nlabels:\n  type: caddy\n' > /etc/crowdsec/acquis.d/elvishost-caddy.yaml
+systemctl enable crowdsec >/dev/null 2>&1 || true
+systemctl restart crowdsec
+echo "== Pare-feu CrowdSec (blocage réseau des adresses bannies)"
+if command -v nft >/dev/null 2>&1; then B=crowdsec-firewall-bouncer-nftables; else B=crowdsec-firewall-bouncer-iptables; fi
+dpkg -s "$B" >/dev/null 2>&1 || apt-get install -y -qq "$B"
+F=/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
+sed -i -E 's#^api_url:.*#api_url: http://127.0.0.1:8095/#' "$F"
+if ! grep -qE '^api_key: *[A-Za-z0-9]' "$F"; then K=$(cscli bouncers add "elvishost-fw-$(date +%s)" -o raw); sed -i -E "s#^api_key:.*#api_key: $K#" "$F"; fi
+systemctl enable crowdsec-firewall-bouncer >/dev/null 2>&1 || true
+systemctl restart crowdsec-firewall-bouncer
+sleep 3; systemctl is-active --quiet crowdsec && systemctl is-active --quiet crowdsec-firewall-bouncer
+echo "== CrowdSec est en place."
+"""
+    sh = os.path.join(OUT, 'cs-install.sh')
+    with open(sh, 'w') as f:
+        f.write(script)
+    detach(f'bash {sh} >> {log} 2>&1; if [ $? = 0 ]; then echo done > {OUT}/cs-etat; else echo error > {OUT}/cs-etat; fi')
+    return {'started': True}
+
+
+def cs_unban(a):
+    if len(a) != 1:
+        raise ValueError('Adresse IP attendue.')
+    ip = cs_ips(a)[0]
+    if not has('cscli'):
+        raise ValueError('CrowdSec n\'est pas installé.')
+    rc, o = run(['cscli', 'decisions', 'delete', '--ip', ip], 30)
+    if rc != 0:
+        raise ValueError(o.strip()[:300])
+    return {'ip': ip}
+
+
+def cs_allow(a):
+    if not a:
+        raise ValueError('Adresse IP attendue.')
+    ips = cs_ips(a[:8])
+    allowed = sorted(set(cs_allowed() + ips))[-50:]
+    cs_write_allowed(allowed)
+    if has('cscli'):
+        for ip in ips:
+            run(['cscli', 'decisions', 'delete', '--ip', ip], 30)
+        run(['systemctl', 'reload-or-restart', 'crowdsec'], 60)
+    return {'ips': ips}
+
+
+def cs_onoff(a):
+    if len(a) != 1 or a[0] not in ('on', 'off'):
+        raise ValueError('on ou off attendu.')
+    if not has('cscli'):
+        raise ValueError('CrowdSec n\'est pas installé.')
+    verb = ['enable', '--now'] if a[0] == 'on' else ['disable', '--now']
+    rc, o = run(['systemctl', *verb, 'crowdsec', 'crowdsec-firewall-bouncer'], 90)
+    if rc != 0:
+        raise ValueError(o.strip()[:300])
+    return {'on': a[0] == 'on'}
+
+
 def status(_):
     st = os.statvfs('/')
-    return {'ssh': st_ssh(), 'ufw': st_ufw(), 'listen': st_listen(), 'f2b': st_f2b(), 'updates': st_updates(), 'swap': st_swap(),
+    return {'ssh': st_ssh(), 'ufw': st_ufw(), 'listen': st_listen(), 'f2b': st_f2b(), 'updates': st_updates(), 'swap': st_swap(), 'cs': st_cs(),
             'disk': {'total': st.f_blocks * st.f_frsize, 'free': st.f_bavail * st.f_frsize}, 'at': int(time.time())}
 
 
@@ -435,7 +579,8 @@ def swap_create(_):
 
 
 CMDS = {'status': status, 'fw-open': fw_open, 'fw-close': fw_close, 'f2b-unban': f2b_unban, 'apt-upgrade': apt_upgrade,
-        'reboot': reboot, 'auto-updates': auto_updates, 'swap-create': swap_create}
+        'reboot': reboot, 'auto-updates': auto_updates, 'swap-create': swap_create,
+        'cs-install': cs_install, 'cs-unban': cs_unban, 'cs-allow': cs_allow, 'cs-onoff': cs_onoff}
 
 
 def main():
@@ -464,7 +609,7 @@ PYEOF
 chmod 755 /usr/local/lib/elvishost/sysagent.py
 cat > /etc/systemd/system/elvishost-sys.path <<EOF
 [Unit]
-Description=ElvisHostCloud : demande d'administration du panneau
+Description=EkPanel : demande d'administration du panneau
 [Path]
 PathExists=$DATA/sys-demande
 [Install]
@@ -472,7 +617,7 @@ WantedBy=multi-user.target
 EOF
 cat > /etc/systemd/system/elvishost-sys.service <<EOF
 [Unit]
-Description=ElvisHostCloud : agent système
+Description=EkPanel : agent système
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 /usr/local/lib/elvishost/sysagent.py
@@ -482,7 +627,7 @@ EOF
 SSHP=$(sshd -T 2>/dev/null | awk '/^port /{print $2}' | paste -sd, -); [ -n "$SSHP" ] || SSHP=22
 mkdir -p /etc/fail2ban/jail.d
 cat > /etc/fail2ban/jail.d/elvishost.conf <<EOF
-# Généré par ElvisHostCloud
+# Généré par EkPanel
 [DEFAULT]
 bantime = 1h
 findtime = 10m
@@ -504,16 +649,17 @@ systemctl enable fail2ban >/dev/null 2>&1 || true; systemctl restart fail2ban >/
 
 cat > /usr/local/bin/elvishost <<'EOF'
 #!/bin/bash
-# Commande d'administration d'ElvisHostCloud sur ce serveur (à lancer avec sudo)
+# Commande d'administration d'EkPanel sur ce serveur (à lancer avec sudo)
 set -euo pipefail
 DATA=/var/lib/elvishost/data; SVC=elvishostcloud; GH_RAW="https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main"; UP="https://up.egs.ci/cloudhost"
-need_root() { [ "$(id -u)" = 0 ] || { echo "Lancez : sudo elvishost $*"; exit 1; }; }
+CMD=$(basename "$0")   # ekpanel ou elvishost (ancien nom, gardé)
+need_root() { [ "$(id -u)" = 0 ] || { echo "Lancez : sudo $CMD $*"; exit 1; }; }
 ip() { curl -fsS --max-time 6 https://1.1.1.1/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p'; }
 case "${1:-aide}" in
   code)    need_root code; if [ -s "$DATA/code-installation" ]; then echo "Code d'installation : $(cat "$DATA/code-installation")"; echo "Panneau : https://$(ip)/"; else echo "Le mot de passe du panneau est déjà choisi (pas de code d'installation)."; fi ;;
   status)  systemctl --no-pager status "$SVC" caddy docker | grep -E '●|Active:' ;;
   logs)    journalctl -u "$SVC" -n "${2:-100}" --no-pager -f ;;
-  restart) need_root restart; systemctl restart "$SVC"; echo "ElvisHostCloud redémarré." ;;
+  restart) need_root restart; systemctl restart "$SVC"; echo "EkPanel redémarré." ;;
   update)  need_root update; T=$(mktemp); trap 'rm -f "$T"' EXIT; if [ -n "${ELVIS_BASE:-}" ]; then curl -fsSL "$ELVIS_BASE/install.sh" -o "$T"; else { curl -fsSL --connect-timeout 15 "$UP/install.sh" -o "$T" && [ -s "$T" ]; } || curl -fsSL --connect-timeout 15 "$GH_RAW/install.sh" -o "$T"; fi; bash "$T" ;;
   mail-ports)   # 25 SMTP, 465/587 envoi, 143/993 IMAP, 4190 Sieve, 7443/7444 panneau X3 et webmail (par Caddy)
     need_root mail-ports; P="25 465 587 143 993 4190 7443 7444"
@@ -532,13 +678,14 @@ case "${1:-aide}" in
   version) cat /opt/elvishostcloud/resources/app-version 2>/dev/null || echo inconnue ;;
   uninstall)
     need_root uninstall
-    read -r -p "Désinstaller ElvisHostCloud ? Les données de $DATA sont gardées. [o/N] " a; [ "$a" = o ] || exit 0
-    systemctl disable --now "$SVC" elvishost-update.path elvishost-ports.path elvishost-sys.path 2>/dev/null || true; rm -f "/etc/systemd/system/$SVC.service" /etc/systemd/system/elvishost-update.* /etc/systemd/system/elvishost-ports.* /etc/systemd/system/elvishost-sys.* /usr/local/bin/elvishost; rm -rf /usr/local/lib/elvishost /var/lib/elvishost-sys /etc/fail2ban/jail.d/elvishost.conf; rm -rf /opt/elvishostcloud; systemctl daemon-reload
+    read -r -p "Désinstaller EkPanel ? Les données de $DATA sont gardées. [o/N] " a; [ "$a" = o ] || exit 0
+    systemctl disable --now "$SVC" elvishost-update.path elvishost-ports.path elvishost-sys.path 2>/dev/null || true; rm -f /usr/local/bin/ekpanel "/etc/systemd/system/$SVC.service" /etc/systemd/system/elvishost-update.* /etc/systemd/system/elvishost-ports.* /etc/systemd/system/elvishost-sys.* /usr/local/bin/elvishost; rm -rf /usr/local/lib/elvishost /var/lib/elvishost-sys /etc/fail2ban/jail.d/elvishost.conf; rm -rf /opt/elvishostcloud; systemctl daemon-reload
     echo "Désinstallé. Données gardées dans $DATA (supprimez /var/lib/elvishost pour tout effacer). Docker et Caddy restent installés." ;;
-  *) echo "elvishost code | status | logs [n] | restart | update | version | mail-ports | uninstall" ;;
+  *) echo "$CMD code | status | logs [n] | restart | update | version | mail-ports | uninstall" ;;
 esac
 EOF
 chmod 755 /usr/local/bin/elvishost
+ln -sf elvishost /usr/local/bin/ekpanel   # « sudo ekpanel … » : même commande, nom du panneau
 
 step "Pare-feu…"
 # Port(s) SSH réellement utilisés, pour ne jamais se couper l'accès au serveur
@@ -559,7 +706,7 @@ step "Démarrage…"
 for i in $(seq 1 60); do [ -s "$DATA/code-installation" ] || grep -q '"hash"' "$DATA/config.json" 2>/dev/null && break; sleep 1; done
 IP=$(curl -fsS --max-time 6 https://1.1.1.1/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' || true)
 echo
-echo "${G}✓ ElvisHostCloud $V est installé et démarré.${N}"
+echo "${G}✓ EkPanel $V est installé et démarré.${N}"
 echo
 if [ -s "$DATA/code-installation" ]; then
   echo "  1. Ouvrez ${B}https://${IP:-<adresse-du-serveur>}/${N} (certificat provisoire : acceptez l'avertissement du navigateur)"
@@ -571,5 +718,5 @@ else
 fi
 echo
 echo "  Messagerie X3 : demandez à votre hébergeur d'ouvrir le port 25 sortant et de régler le reverse DNS (PTR) de ${IP:-cette adresse}."
-echo "  Commandes : ${B}sudo elvishost code | status | logs | update${N}"
+echo "  Commandes : ${B}sudo ekpanel code | status | logs | update${N}"
 echo
