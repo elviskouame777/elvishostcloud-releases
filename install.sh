@@ -1,5 +1,5 @@
 #!/bin/bash
-# ElvisHostCloud — installation en une commande sur Mac (et sur un serveur Linux : voir install-linux.sh) :
+# EkPanel — installation en une commande sur Mac (et sur un serveur Linux : voir install-linux.sh) :
 #   curl -fsSL https://up.egs.ci/cloudhost/install.sh | bash
 # Télécharge le dernier installateur, vérifie son empreinte, l'installe, puis ouvre l'application.
 set -euo pipefail
@@ -15,7 +15,7 @@ if [ "$(uname -s)" = "Linux" ]; then
 fi
 if [ "$(uname -s)" != "Darwin" ]; then echo "Ce script est pour Mac et Linux. Sous Windows, dans PowerShell : irm $BASE/install.ps1 | iex"; exit 1; fi
 B=$(printf '\033[1m'); G=$(printf '\033[32m'); R=$(printf '\033[31m'); N=$(printf '\033[0m')
-echo; echo "${B}ElvisHostCloud${N} — Chez vous, à l'abri"; echo
+echo; echo "${B}EkPanel${N} — Chez vous, à l'abri"; echo
 YML=""; V=""; SRC=""
 for S in "$UP"; do
   Y1=$(curl -fsSL --connect-timeout 15 "$S/latest-mac.yml" 2>/dev/null) || continue
@@ -40,6 +40,6 @@ sudo /usr/sbin/installer -pkg "$TMP/ElvisHostCloud.pkg" -target / >/dev/null
 APP="/Applications/ElvisHostCloud.app"; [ -d "$APP" ] || APP="/Applications/CloudHost Pro.app"
 open "$APP" || true
 echo
-echo "${G}✓ ElvisHostCloud $V est installé.${N}"
+echo "${G}✓ EkPanel $V est installé.${N}"
 command -v elvis >/dev/null 2>&1 && echo "  La commande ${B}elvis${N} est disponible : tapez « elvis » pour la liste des commandes."
 echo
