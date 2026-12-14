@@ -76,13 +76,17 @@ cat > /etc/systemd/system/caddy.service.d/elvishost.conf <<'EOF'
 [Service]
 ExecStart=
 ExecStart=/usr/bin/caddy run --environ --resume --config /etc/caddy/Caddyfile
+# API d'administration sur une socket du groupe caddy (le panneau en est membre ; les sites PHP ne la voient pas)
+RuntimeDirectory=caddy
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
 EOF
 if ! grep -qE 'EkPanel|ElvisHostCloud' /etc/caddy/Caddyfile 2>/dev/null; then
   [ -f /etc/caddy/Caddyfile ] && cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.avant-elvishost-$(date +%s)"
   cat > /etc/caddy/Caddyfile <<'EOF'
 # EkPanel : configuration de départ, remplacée par celle du panneau dès son démarrage.
 {
-  admin 127.0.0.1:2019
+  admin unix//run/caddy/admin.sock|0660
 }
 :80 {
   respond "EkPanel démarre…" 503
@@ -94,6 +98,7 @@ systemctl daemon-reload; systemctl enable caddy >/dev/null 2>&1; systemctl resta
 step "Compte de service ${USER_NAME}…"
 id "$USER_NAME" >/dev/null 2>&1 || useradd --system --home-dir "$HOME_DIR" --create-home --shell /usr/sbin/nologin "$USER_NAME"
 usermod -aG docker "$USER_NAME"
+usermod -aG caddy "$USER_NAME"   # API d'administration de Caddy (socket /run/caddy/admin.sock)
 mkdir -p "$DATA"; chown -R "$USER_NAME:$USER_NAME" "$HOME_DIR"; chmod 750 "$HOME_DIR"
 
 step "Téléchargement d'EkPanel…"
@@ -695,6 +700,16 @@ for p in 80 443; do ufw allow "$p/tcp" >/dev/null; done
 ufw allow 443/udp >/dev/null   # HTTP/3
 if ! ufw status | grep -q "Status: active"; then ufw --force enable >/dev/null; fi
 /usr/local/bin/elvishost mail-ports >/dev/null   # messagerie X3 installée : ses ports restent ouverts ; sinon ils sont fermés
+
+# Installation par un hébergeur (ex. ElvisHostCloud) : code d'installation fourni à l'avance (EKP_CODE=XXXXX-XXXXX)
+# et nom de l'hébergeur (EKP_HEBERGEUR). Seulement à la toute première installation (aucune configuration existante).
+if [ -n "${EKP_CODE:-}" ] && [ ! -s "$DATA/config.json" ]; then
+  if printf '%s' "$EKP_CODE" | grep -Eq '^[A-Z0-9]{5}-[A-Z0-9]{5}$'; then
+    HEB=$(printf '%s' "${EKP_HEBERGEUR:-}" | tr -cd 'A-Za-z0-9 .-' | cut -c1-40)
+    printf '{"panel":{"enabled":false,"lan":false,"port":7800,"setupCode":"%s","hebergeur":"%s"}}\n' "$EKP_CODE" "$HEB" > "$DATA/config.json"
+    chown "$USER_NAME:$USER_NAME" "$DATA/config.json"; chmod 600 "$DATA/config.json"
+  else echo "${Y}EKP_CODE ignoré (format attendu : XXXXX-XXXXX).${N}"; fi
+fi
 
 systemctl daemon-reload
 systemctl enable "$SVC" elvishost-update.path elvishost-ports.path elvishost-sys.path >/dev/null 2>&1
