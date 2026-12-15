@@ -1,7 +1,7 @@
 #!/bin/bash
-# EkPanel — édition Serveur Linux (VPS Ubuntu 22.04 / 24.04, Debian 12 ; x86_64 et arm64).
-#   curl -fsSL https://up.egs.ci/cloudhost/install.sh | sudo bash
-# Installe : Docker Engine, Caddy (HTTPS automatique), EkPanel dans /opt/elvishostcloud, un compte de service
+# EKPanel — édition Serveur Linux (VPS Ubuntu 22.04 / 24.04, Debian 12 ; x86_64 et arm64).
+#   curl -fsSL https://up.egs.ci/ekpanel/install.sh | sudo bash
+# Installe : Docker Engine, Caddy (HTTPS automatique), EKPanel dans /opt/elvishostcloud, un compte de service
 # « elvishost » (données dans /var/lib/elvishost), le service systemd « elvishostcloud » et la commande « elvishost ».
 # Relancer le script met simplement à jour (les données sont gardées).
 set -euo pipefail
@@ -9,7 +9,7 @@ set -euo pipefail
 # autres servent de secours pour le téléchargement (ELVIS_BASE impose un seul serveur).
 GH_RAW="https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main"
 GH_DL="https://github.com/elviskouame777/elvishostcloud-releases/releases/latest/download"
-UP="https://up.egs.ci/cloudhost"
+UP="https://up.egs.ci/ekpanel"
 SOURCES="${ELVIS_BASE:-$UP $GH_DL}"
 APP=/opt/elvishostcloud
 HOME_DIR=/var/lib/elvishost
@@ -27,7 +27,7 @@ case "${ID:-}:${ID_LIKE:-}" in ubuntu:*|debian:*|*:*debian*|*:*ubuntu*) ;; *) di
 case "$(uname -m)" in x86_64|amd64) ARCH=x64 ;; aarch64|arm64) ARCH=arm64 ;; *) die "Processeur non pris en charge : $(uname -m)";; esac
 command -v systemctl >/dev/null || die "systemd est nécessaire."
 
-echo; echo "${B}EkPanel${N} — édition Serveur Linux"; echo
+echo; echo "${B}EKPanel${N} — édition Serveur Linux"; echo
 export DEBIAN_FRONTEND=noninteractive
 
 step "Paquets du système…"
@@ -48,7 +48,7 @@ if [ "$RAM_MB" -le 4096 ] && [ "$SWAP_MB" -eq 0 ] && [ ! -e /swapfile ] && [ "$(
 fi
 
 step "Outils des sites (Git, 7-Zip, Redis, PostgreSQL, MySQL, bac à sable PHP)…"
-# Redis et PostgreSQL du système : EkPanel lance ses propres instances (127.0.0.1, ses données) ; services par défaut coupés
+# Redis et PostgreSQL du système : EKPanel lance ses propres instances (127.0.0.1, ses données) ; services par défaut coupés
 EXTRA="git python3 bubblewrap xz-utils $(pkg 7zip p7zip-full) redis-server postgresql $(pkg libaio1t64 libaio1) libnuma1"
 [ "$ARCH" = arm64 ] && EXTRA="$EXTRA $(pkg mysql-server-core-8.0) $(pkg mysql-client-8.0)"   # MySQL officiel x86_64 seulement : arm64 = paquets
 apt-get install -y -qq $EXTRA >/dev/null
@@ -70,7 +70,7 @@ if ! command -v caddy >/dev/null; then
   curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
   apt-get update -qq && apt-get install -y -qq caddy >/dev/null
 fi
-# Caddy garde la configuration envoyée par EkPanel (--resume) ; en attendant, une page d'attente
+# Caddy garde la configuration envoyée par EKPanel (--resume) ; en attendant, une page d'attente
 mkdir -p /etc/systemd/system/caddy.service.d
 cat > /etc/systemd/system/caddy.service.d/elvishost.conf <<'EOF'
 [Service]
@@ -81,15 +81,15 @@ RuntimeDirectory=caddy
 RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes
 EOF
-if ! grep -qE 'EkPanel|ElvisHostCloud' /etc/caddy/Caddyfile 2>/dev/null; then
+if ! grep -qiE 'EKPanel|ElvisHostCloud' /etc/caddy/Caddyfile 2>/dev/null; then
   [ -f /etc/caddy/Caddyfile ] && cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.avant-elvishost-$(date +%s)"
   cat > /etc/caddy/Caddyfile <<'EOF'
-# EkPanel : configuration de départ, remplacée par celle du panneau dès son démarrage.
+# EKPanel : configuration de départ, remplacée par celle du panneau dès son démarrage.
 {
   admin unix//run/caddy/admin.sock|0660
 }
 :80 {
-  respond "EkPanel démarre…" 503
+  respond "EKPanel démarre…" 503
 }
 EOF
 fi
@@ -101,7 +101,7 @@ usermod -aG docker "$USER_NAME"
 usermod -aG caddy "$USER_NAME"   # API d'administration de Caddy (socket /run/caddy/admin.sock)
 mkdir -p "$DATA"; chown -R "$USER_NAME:$USER_NAME" "$HOME_DIR"; chmod 750 "$HOME_DIR"
 
-step "Téléchargement d'EkPanel…"
+step "Téléchargement d'EKPanel…"
 V=""; META=""; OKSRC=""
 for S in $SOURCES; do
   M=$(curl -fsSL --connect-timeout 15 --max-time 60 "$S/latest-linux.json" 2>/dev/null) || { echo "${Y}Source injoignable : ${S%/releases/*}${N}"; continue; }
@@ -134,7 +134,7 @@ rm -rf "$APP.old"
 step "Service systemd…"
 cat > "/etc/systemd/system/$SVC.service" <<EOF
 [Unit]
-Description=EkPanel (édition Serveur)
+Description=EKPanel (édition Serveur)
 After=network-online.target docker.service caddy.service
 Wants=network-online.target docker.service caddy.service
 
@@ -163,7 +163,7 @@ EOF
 # Mises à jour demandées depuis le panneau : le service dépose « maj-demandee », systemd lance la mise à jour en administrateur
 cat > /etc/systemd/system/elvishost-update.path <<EOF
 [Unit]
-Description=EkPanel : mise à jour demandée par le panneau
+Description=EKPanel : mise à jour demandée par le panneau
 [Path]
 PathExists=$DATA/maj-demandee
 [Install]
@@ -171,7 +171,7 @@ WantedBy=multi-user.target
 EOF
 cat > /etc/systemd/system/elvishost-update.service <<EOF
 [Unit]
-Description=EkPanel : installation de la mise à jour
+Description=EKPanel : installation de la mise à jour
 [Service]
 Type=oneshot
 ExecStartPre=/bin/rm -f $DATA/maj-demandee
@@ -182,7 +182,7 @@ EOF
 # « ports-demande » (open ou close), systemd lance « elvishost mail-ports » en administrateur.
 cat > /etc/systemd/system/elvishost-ports.path <<EOF
 [Unit]
-Description=EkPanel : ports de messagerie demandés par le panneau
+Description=EKPanel : ports de messagerie demandés par le panneau
 [Path]
 PathExists=$DATA/ports-demande
 [Install]
@@ -190,7 +190,7 @@ WantedBy=multi-user.target
 EOF
 cat > /etc/systemd/system/elvishost-ports.service <<EOF
 [Unit]
-Description=EkPanel : ouverture ou fermeture des ports de messagerie
+Description=EKPanel : ouverture ou fermeture des ports de messagerie
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/elvishost mail-ports
@@ -201,7 +201,7 @@ EOF
 install -d -m 755 -o root -g root /usr/local/lib/elvishost /var/lib/elvishost-sys
 cat > /usr/local/lib/elvishost/sysagent.py <<'PYEOF'
 #!/usr/bin/env python3
-# Agent système d'EkPanel (édition Serveur Linux), lancé en administrateur par systemd (elvishost-sys.path)
+# Agent système d'EKPanel (édition Serveur Linux), lancé en administrateur par systemd (elvishost-sys.path)
 # quand le panneau, qui tourne sous le compte sans droits « elvishost », dépose une demande dans son dossier de données.
 # Seules les commandes ci-dessous existent, chaque argument est vérifié. Les réponses sont écrites dans un dossier
 # appartenant à root (le compte du panneau peut les lire, pas les remplacer ni y poser de lien symbolique).
@@ -371,8 +371,8 @@ def cs_write_allowed(ips):
     os.makedirs(os.path.dirname(CS_WL), exist_ok=True)
     body = ''.join(f'    - "{i}"\n' for i in ips) or '    - "127.0.0.1"\n'
     with open(CS_WL, 'w') as f:
-        f.write('# Généré par EkPanel : adresses de l\'administrateur, jamais bannies par CrowdSec\n'
-                'name: elvishost/whitelist\ndescription: "Administrateur EkPanel"\nwhitelist:\n  reason: "administrateur EkPanel"\n  ip:\n' + body)
+        f.write('# Généré par EKPanel : adresses de l\'administrateur, jamais bannies par CrowdSec\n'
+                'name: elvishost/whitelist\ndescription: "Administrateur EKPanel"\nwhitelist:\n  reason: "administrateur EKPanel"\n  ip:\n' + body)
 
 
 def cs_ips(a):
@@ -614,7 +614,7 @@ PYEOF
 chmod 755 /usr/local/lib/elvishost/sysagent.py
 cat > /etc/systemd/system/elvishost-sys.path <<EOF
 [Unit]
-Description=EkPanel : demande d'administration du panneau
+Description=EKPanel : demande d'administration du panneau
 [Path]
 PathExists=$DATA/sys-demande
 [Install]
@@ -622,7 +622,7 @@ WantedBy=multi-user.target
 EOF
 cat > /etc/systemd/system/elvishost-sys.service <<EOF
 [Unit]
-Description=EkPanel : agent système
+Description=EKPanel : agent système
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 /usr/local/lib/elvishost/sysagent.py
@@ -632,7 +632,7 @@ EOF
 SSHP=$(sshd -T 2>/dev/null | awk '/^port /{print $2}' | paste -sd, -); [ -n "$SSHP" ] || SSHP=22
 mkdir -p /etc/fail2ban/jail.d
 cat > /etc/fail2ban/jail.d/elvishost.conf <<EOF
-# Généré par EkPanel
+# Généré par EKPanel
 [DEFAULT]
 bantime = 1h
 findtime = 10m
@@ -654,9 +654,9 @@ systemctl enable fail2ban >/dev/null 2>&1 || true; systemctl restart fail2ban >/
 
 cat > /usr/local/bin/elvishost <<'EOF'
 #!/bin/bash
-# Commande d'administration d'EkPanel sur ce serveur (à lancer avec sudo)
+# Commande d'administration d'EKPanel sur ce serveur (à lancer avec sudo)
 set -euo pipefail
-DATA=/var/lib/elvishost/data; SVC=elvishostcloud; GH_RAW="https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main"; UP="https://up.egs.ci/cloudhost"
+DATA=/var/lib/elvishost/data; SVC=elvishostcloud; GH_RAW="https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main"; UP="https://up.egs.ci/ekpanel"
 CMD=$(basename "$0")   # ekpanel ou elvishost (ancien nom, gardé)
 need_root() { [ "$(id -u)" = 0 ] || { echo "Lancez : sudo $CMD $*"; exit 1; }; }
 ip() { curl -fsS --max-time 6 https://1.1.1.1/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p'; }
@@ -664,7 +664,7 @@ case "${1:-aide}" in
   code)    need_root code; if [ -s "$DATA/code-installation" ]; then echo "Code d'installation : $(cat "$DATA/code-installation")"; echo "Panneau : https://$(ip)/"; else echo "Le mot de passe du panneau est déjà choisi (pas de code d'installation)."; fi ;;
   status)  systemctl --no-pager status "$SVC" caddy docker | grep -E '●|Active:' ;;
   logs)    journalctl -u "$SVC" -n "${2:-100}" --no-pager -f ;;
-  restart) need_root restart; systemctl restart "$SVC"; echo "EkPanel redémarré." ;;
+  restart) need_root restart; systemctl restart "$SVC"; echo "EKPanel redémarré." ;;
   update)  need_root update; T=$(mktemp); trap 'rm -f "$T"' EXIT; if [ -n "${ELVIS_BASE:-}" ]; then curl -fsSL "$ELVIS_BASE/install.sh" -o "$T"; else { curl -fsSL --connect-timeout 15 "$UP/install.sh" -o "$T" && [ -s "$T" ]; } || curl -fsSL --connect-timeout 15 "$GH_RAW/install.sh" -o "$T"; fi; bash "$T" ;;
   mail-ports)   # 25 SMTP, 465/587 envoi, 143/993 IMAP, 4190 Sieve, 7443/7444 panneau X3 et webmail (par Caddy)
     need_root mail-ports; P="25 465 587 143 993 4190 7443 7444"
@@ -683,7 +683,7 @@ case "${1:-aide}" in
   version) cat /opt/elvishostcloud/resources/app-version 2>/dev/null || echo inconnue ;;
   uninstall)
     need_root uninstall
-    read -r -p "Désinstaller EkPanel ? Les données de $DATA sont gardées. [o/N] " a; [ "$a" = o ] || exit 0
+    read -r -p "Désinstaller EKPanel ? Les données de $DATA sont gardées. [o/N] " a; [ "$a" = o ] || exit 0
     systemctl disable --now "$SVC" elvishost-update.path elvishost-ports.path elvishost-sys.path 2>/dev/null || true; rm -f /usr/local/bin/ekpanel "/etc/systemd/system/$SVC.service" /etc/systemd/system/elvishost-update.* /etc/systemd/system/elvishost-ports.* /etc/systemd/system/elvishost-sys.* /usr/local/bin/elvishost; rm -rf /usr/local/lib/elvishost /var/lib/elvishost-sys /etc/fail2ban/jail.d/elvishost.conf; rm -rf /opt/elvishostcloud; systemctl daemon-reload
     echo "Désinstallé. Données gardées dans $DATA (supprimez /var/lib/elvishost pour tout effacer). Docker et Caddy restent installés." ;;
   *) echo "$CMD code | status | logs [n] | restart | update | version | mail-ports | uninstall" ;;
@@ -721,7 +721,7 @@ step "Démarrage…"
 for i in $(seq 1 60); do [ -s "$DATA/code-installation" ] || grep -q '"hash"' "$DATA/config.json" 2>/dev/null && break; sleep 1; done
 IP=$(curl -fsS --max-time 6 https://1.1.1.1/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' || true)
 echo
-echo "${G}✓ EkPanel $V est installé et démarré.${N}"
+echo "${G}✓ EKPanel $V est installé et démarré.${N}"
 echo
 if [ -s "$DATA/code-installation" ]; then
   echo "  1. Ouvrez ${B}https://${IP:-<adresse-du-serveur>}/${N} (certificat provisoire : acceptez l'avertissement du navigateur)"
