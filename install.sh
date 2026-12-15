@@ -1,9 +1,9 @@
 #!/bin/bash
-# EkPanel — installation en une commande sur Mac (et sur un serveur Linux : voir install-linux.sh) :
-#   curl -fsSL https://up.egs.ci/cloudhost/install.sh | bash
+# EKPanel — installation en une commande sur Mac (et sur un serveur Linux : voir install-linux.sh) :
+#   curl -fsSL https://up.egs.ci/ekpanel/install.sh | bash
 # Télécharge le dernier installateur, vérifie son empreinte, l'installe, puis ouvre l'application.
 set -euo pipefail
-UP="https://up.egs.ci/cloudhost"   # installateur Mac (.pkg)
+UP="https://up.egs.ci/ekpanel"   # installateur Mac (.pkg)
 BASE="$UP"
 GH_RAW="https://raw.githubusercontent.com/elviskouame777/elvishostcloud-releases/main"
 # Serveur Linux (VPS) : édition Serveur, installée par install-linux.sh (up.egs.ci d'abord, GitHub en secours)
@@ -15,7 +15,7 @@ if [ "$(uname -s)" = "Linux" ]; then
 fi
 if [ "$(uname -s)" != "Darwin" ]; then echo "Ce script est pour Mac et Linux. Sous Windows, dans PowerShell : irm $BASE/install.ps1 | iex"; exit 1; fi
 B=$(printf '\033[1m'); G=$(printf '\033[32m'); R=$(printf '\033[31m'); N=$(printf '\033[0m')
-echo; echo "${B}EkPanel${N} — Chez vous, à l'abri"; echo
+echo; echo "${B}EKPanel${N} — Chez vous, à l'abri"; echo
 YML=""; V=""; SRC=""
 for S in "$UP"; do
   Y1=$(curl -fsSL --connect-timeout 15 "$S/latest-mac.yml" 2>/dev/null) || continue
@@ -29,17 +29,17 @@ SHA=$(printf '%s\n' "$YML" | awk '/^pkgSha512:/{print $2; exit}')
 [ -n "$PKG" ] && [ -n "$SHA" ] || { echo "${R}Installateur introuvable sur le serveur.${N}"; exit 1; }
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 echo "→ Téléchargement de la version $V…"
-curl -fL --progress-bar "$SRC/$PKG" -o "$TMP/ElvisHostCloud.pkg"
+curl -fL --progress-bar "$SRC/$PKG" -o "$TMP/EKPanel.pkg"
 echo "→ Vérification du fichier…"
-GOT=$(openssl dgst -sha512 -binary "$TMP/ElvisHostCloud.pkg" | base64 | tr -d '\n')
+GOT=$(openssl dgst -sha512 -binary "$TMP/EKPanel.pkg" | base64 | tr -d '\n')
 [ "$GOT" = "$SHA" ] || { echo "${R}Fichier abîmé (empreinte différente) : relancez la commande.${N}"; exit 1; }
 echo "→ Installation (le mot de passe de votre Mac est demandé)…"
 osascript -e 'tell application "CloudHost Pro" to quit' >/dev/null 2>&1 || true
-osascript -e 'tell application "ElvisHostCloud" to quit' >/dev/null 2>&1 || true
-sudo /usr/sbin/installer -pkg "$TMP/ElvisHostCloud.pkg" -target / >/dev/null
-APP="/Applications/ElvisHostCloud.app"; [ -d "$APP" ] || APP="/Applications/CloudHost Pro.app"
+osascript -e 'tell application id "com.blackquiet.cloudhostpro" to quit' >/dev/null 2>&1 || true
+sudo /usr/sbin/installer -pkg "$TMP/EKPanel.pkg" -target / >/dev/null
+APP="/Applications/EKPanel.app"; [ -d "$APP" ] || APP="/Applications/CloudHost Pro.app"
 open "$APP" || true
 echo
-echo "${G}✓ EkPanel $V est installé.${N}"
+echo "${G}✓ EKPanel $V est installé.${N}"
 command -v elvis >/dev/null 2>&1 && echo "  La commande ${B}elvis${N} est disponible : tapez « elvis » pour la liste des commandes."
 echo
